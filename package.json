@@ -9,6 +9,7 @@
     "agent:test": "ts-node scripts/test-graph.ts",
     "checkpoints:test": "ts-node scripts/test-checkpoints.ts",
     "checkpoints:cleanup": "ts-node scripts/cleanup-checkpoints.ts",
+    "logging:demo": "ts-node scripts/demo-logging.ts",
     "build": "nest build",
     "check:env": "tsx scripts/check-env.ts",
     "deploy": "nest deploy",

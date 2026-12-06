@@ -34,16 +34,28 @@ ${userDataBlock(state.userInput)}
 Priority:`;
 
     try {
-      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger);
+      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger, {
+        threadId: state.threadId,
+      });
       const raw = normalizeWord(response.text);
 
       const priority: TicketPriorityValue = (TICKET_PRIORITIES as readonly string[]).includes(raw)
         ? (raw as TicketPriorityValue)
         : 'medium';
 
+      if (priority !== raw) {
+        // Only the normalized word (a-z): the raw answer could echo customer text
+        this.logger.warn('Unexpected priority from LLM, using "medium"', {
+          threadId: state.threadId,
+          answer: raw.slice(0, 32),
+        });
+      }
+
       return { priority, reasoning: appendReasoning(state.reasoning, `Priority: ${priority}`) };
     } catch (err) {
-      this.logger.error(`Prioritization failed: ${errorMessage(err)}`);
+      this.logger.error(`Prioritization failed: ${errorMessage(err)}`, {
+        threadId: state.threadId,
+      });
 
       const exhausted = err instanceof RetryExhaustedError;
       return {

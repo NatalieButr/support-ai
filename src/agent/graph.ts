@@ -1,4 +1,5 @@
 import { END, START, StateGraph, type BaseCheckpointSaver } from '@langchain/langgraph';
+import { withNodeLogging } from './node-logging';
 import { AgentState, needsAlert, type AgentStateType } from './state';
 import { routeAfterGuard, type GuardNode } from './nodes/guard.node';
 import type { ClassifyNode } from './nodes/classify.node';
@@ -26,12 +27,12 @@ export function buildAgentGraph(nodes: AgentNodes, checkpointer?: BaseCheckpoint
   // Method chaining is required: it lets TypeScript track node names
   return (
     new StateGraph(AgentState)
-      .addNode('guard', nodes.guard.run)
-      .addNode('classifier', nodes.classify.run)
-      .addNode('prioritizer', nodes.prioritize.run)
-      .addNode('tagger', nodes.tag.run)
-      .addNode('alert', nodes.alert.run)
-      .addNode('saver', nodes.save.run)
+      .addNode('guard', withNodeLogging('guard', nodes.guard.run))
+      .addNode('classifier', withNodeLogging('classifier', nodes.classify.run))
+      .addNode('prioritizer', withNodeLogging('prioritizer', nodes.prioritize.run))
+      .addNode('tagger', withNodeLogging('tagger', nodes.tag.run))
+      .addNode('alert', withNodeLogging('alert', nodes.alert.run))
+      .addNode('saver', withNodeLogging('saver', nodes.save.run))
 
       // Security screening first: injection skips the LLM entirely
       .addEdge(START, 'guard')

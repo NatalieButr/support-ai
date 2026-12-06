@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { MAX_INPUT_LENGTH, sanitizeInput } from '../../security/sanitize';
+import { THREAD_ID_MESSAGE, THREAD_ID_PATTERN } from './thread-id';
 
 export class CreateTicketDto {
   // Clean only (no truncation): oversized input must fail @MaxLength, not be silently cut
@@ -15,8 +16,6 @@ export class CreateTicketDto {
   // Optional client-provided session id; generated on the server if omitted
   @IsOptional()
   @IsString()
-  @Matches(/^[A-Za-z0-9_-]{1,64}$/, {
-    message: 'threadId may contain only letters, digits, "_" and "-" (max 64 chars)',
-  })
+  @Matches(THREAD_ID_PATTERN, { message: THREAD_ID_MESSAGE })
   threadId?: string;
 }

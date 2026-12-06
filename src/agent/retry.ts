@@ -102,6 +102,8 @@ export function invokeLlmWithRetry(
   llm: ChatOllama,
   prompt: string,
   logger: Logger,
+  /** Extra fields for retry warnings, e.g. { threadId } to correlate them with the ticket. */
+  logParams: Record<string, unknown> = {},
 ): Promise<AIMessageChunk> {
   // A fresh deadline per attempt, so a hung call becomes a retryable error
   return withRetry(() => invokeWithTimeout(llm, prompt, LLM_CALL_TIMEOUT_MS), {
@@ -109,6 +111,7 @@ export function invokeLlmWithRetry(
     onRetry: (err, attempt, delayMs) =>
       logger.warn(
         `LLM call failed (attempt ${attempt}/${LLM_MAX_ATTEMPTS}), retrying in ${delayMs} ms: ${errorMessage(err)}`,
+        { ...logParams, attempt, delayMs },
       ),
   });
 }

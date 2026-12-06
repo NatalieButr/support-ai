@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { PrismaService, type Ticket } from '../db';
 import { ListTicketsQuery } from './dto/list-tickets.query';
 
@@ -14,6 +13,7 @@ export class TicketsRepository {
   // Return one page of tickets plus the total count for pagination
   async findMany(query: ListTicketsQuery): Promise<{ items: Ticket[]; total: number }> {
     const where = {
+      ...(query.threadId && { threadId: query.threadId }),
       ...(query.status && { status: query.status }),
       ...(query.priority && { priority: query.priority }),
     };

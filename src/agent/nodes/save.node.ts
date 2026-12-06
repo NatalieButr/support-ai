@@ -37,7 +37,7 @@ export class SaveNode {
       };
     } catch (err) {
       // Log details server-side only; state keeps a short error code
-      this.logger.error(`Saving ticket failed: ${errorMessage(err)}`);
+      this.logger.error(`Saving ticket failed: ${errorMessage(err)}`, { threadId: state.threadId });
       return {
         done: true,
         error: appendError(state.error, 'save_failed'),

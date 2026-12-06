@@ -1,35 +1,41 @@
-import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
-import type { ChatOllama } from '@langchain/ollama';
-import { PrismaService } from '../db';
-import { LLM } from '../agent/llm.provider';
+import { Controller, Get, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { errorMessage } from '../agent/nodes/node.utils';
+import { HealthService } from './health.service';
+
+const now = () => new Date().toISOString();
 
 @Controller('health')
 export class HealthController {
-  constructor(
-      private readonly prisma: PrismaService,
-      @Inject(LLM) private readonly llm: ChatOllama,
-  ) {}
+  private readonly logger = new Logger(HealthController.name);
 
-  // Liveness: the process is up
+  constructor(private readonly health: HealthService) {}
+
+  // Liveness: the process is up (no dependency calls, so it stays cheap for frequent probes)
   @Get()
   live() {
-    return { status: 'ok' };
+    return { status: 'ok', timestamp: now() };
   }
 
   // Readiness: dependencies (database and llm) are reachable
   @Get('ready')
   async ready() {
-    const [database, ollama] = await Promise.all([
-      this.prisma.$queryRaw`SELECT 1`.then(() => 'up').catch(() => 'down'),
-      fetch(`${this.llm.baseUrl}/api/tags`, { signal: AbortSignal.timeout(3_000) })
-          .then((res) => (res.ok ? 'up' : 'down'))
-          .catch(() => 'down'),
-    ]);
+    const checks = await this.health.checkDependencies();
+    const ok = Object.values(checks).every((state) => state === 'up');
 
-    const result = { database, ollama };
-    if (database !== 'up' || ollama !== 'up') {
-      throw new ServiceUnavailableException({ status: 'error', ...result });
+    const body = { status: ok ? 'ready' : 'not_ready', timestamp: now(), checks };
+    if (!ok) throw new ServiceUnavailableException(body);
+    return body;
+  }
+
+  // Metrics for monitoring dashboards
+  @Get('metrics')
+  async metrics() {
+    try {
+      return { status: 'ok', timestamp: now(), metrics: await this.health.ticketMetrics() };
+    } catch (err) {
+      // Details stay in logs: the client only learns that metrics are unavailable
+      this.logger.error(`Metrics query failed: ${errorMessage(err)}`);
+      throw new ServiceUnavailableException({ status: 'degraded', timestamp: now() });
     }
-    return { status: 'ok', ...result };
   }
 }

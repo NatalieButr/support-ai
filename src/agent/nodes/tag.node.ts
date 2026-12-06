@@ -85,7 +85,9 @@ ${userDataBlock(state.userInput)}
 Tags:`;
 
     try {
-      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger);
+      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger, {
+        threadId: state.threadId,
+      });
       const tags = parseTags(response.text);
 
       return {
@@ -93,7 +95,7 @@ Tags:`;
         reasoning: appendReasoning(state.reasoning, `Tags: [${tags.join(', ')}]`),
       };
     } catch (err) {
-      this.logger.error(`Tagging failed: ${errorMessage(err)}`);
+      this.logger.error(`Tagging failed: ${errorMessage(err)}`, { threadId: state.threadId });
 
       const exhausted = err instanceof RetryExhaustedError;
       return {

@@ -34,7 +34,9 @@ Category:`;
 
     try {
       // Retry covers only the LLM call; business logic stays in the node
-      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger);
+      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger, {
+        threadId: state.threadId,
+      });
       const raw = normalizeWord(response.text);
 
       // Inline validation: a single word is checked against the allowed set
@@ -42,9 +44,19 @@ Category:`;
         ? (raw as TicketCategory)
         : 'other';
 
+      if (category !== raw) {
+        // Only the normalized word (a-z): the raw answer could echo customer text
+        this.logger.warn('Unexpected category from LLM, using "other"', {
+          threadId: state.threadId,
+          answer: raw.slice(0, 32),
+        });
+      }
+
       return { category, reasoning: `Category: ${category}` };
     } catch (err) {
-      this.logger.error(`Classification failed: ${errorMessage(err)}`);
+      this.logger.error(`Classification failed: ${errorMessage(err)}`, {
+        threadId: state.threadId,
+      });
 
       const exhausted = err instanceof RetryExhaustedError;
       return {

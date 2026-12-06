@@ -1,6 +1,7 @@
 // Checkpoint tests: persistence, crash recovery and thread isolation
 // Run: npm run checkpoints:test
 import 'dotenv/config';
+import { awaitAllCallbacks } from '@langchain/core/callbacks/promises';
 import { NestFactory } from '@nestjs/core';
 import type { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
 import { AppModule } from '../src/app.module';
@@ -155,4 +156,8 @@ async function main(): Promise<number> {
   return allPassed ? 0 : 1;
 }
 
-void main().then((code) => process.exit(code));
+void main().then(async (code) => {
+  // Flush pending LangSmith traces: they are sent in the background and would be lost on exit
+  await awaitAllCallbacks();
+  process.exit(code);
+});
