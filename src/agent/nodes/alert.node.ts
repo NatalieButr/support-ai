@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { GraphNode } from '@langchain/langgraph';
 import { TelegramService } from '../../notifications/telegram.service';
-import { AgentState } from '../state';
+import { AgentState, needsConfirmation } from '../state';
 import { appendError, appendReasoning } from './node.utils';
 
 const PREVIEW_LENGTH = 200;
@@ -29,14 +29,22 @@ export class AlertNode {
         ? `${state.userInput.slice(0, PREVIEW_LENGTH)}...`
         : state.userInput;
 
+    // One node, one title for critical tickets and tickets awaiting a human decision;
+    // the "Next" line tells the team which case this is
+    const next = needsConfirmation(state)
+      ? 'awaiting confirmation (POST /tickets/confirm)'
+      : 'saved and taken into work';
+
     const message = [
-      '🚨 <b>Critical ticket</b>',
+      '⚠️ <b>Ticket needs attention</b>',
       '',
       `📋 <b>Category:</b> ${state.category ?? 'unknown'}`,
-      `🔥 <b>Priority:</b> ${state.priority}`,
+      `🔥 <b>Priority:</b> ${(state.priority ?? 'unknown').toUpperCase()}`,
       `📝 <b>Text:</b> ${escapeHtml(preview)}`,
       `🏷️ <b>Tags:</b> ${state.tags?.length ? state.tags.join(', ') : 'none'}`,
       `🧵 <b>Thread:</b> <code>${escapeHtml(state.threadId)}</code>`,
+      `➡️ <b>Next:</b> ${next}`,
+      ...(state.reasoning ? ['', `<i>${escapeHtml(state.reasoning)}</i>`] : []),
     ].join('\n');
 
     // TelegramService never throws: it returns false on any failure

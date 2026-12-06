@@ -22,6 +22,11 @@ export const AgentState = new StateSchema({
   done: z.boolean().default(false),
   alertSent: z.boolean().default(false),
 
+  // === Human-in-the-loop ===
+  requiresApproval: z.boolean().default(false), // set by the prioritizer (sensitive keywords)
+  confirmed: z.boolean().nullable().default(null), // null: no decision (or not needed)
+  confirmationMessage: z.string().nullable().default(null), // the question shown, kept on rejection
+
   // === Error handling ===
   error: z.string().nullable().default(null),
 
@@ -41,6 +46,22 @@ export function needsAlert(state: AgentStateType): boolean {
   return state.priority === 'critical' && !state.alertSent;
 }
 
+// Priorities that may carry out a sensitive request; the prioritizer raises low/medium to high
+const APPROVAL_PRIORITIES: readonly (TicketPriorityValue | null)[] = ['high', 'critical'];
+
+/**
+ * A high or critical ticket with a sensitive request waits for a human decision before saving.
+ * Critical ones are asked too: "delete all my data" is often rated critical, and it is exactly
+ * what must not go through unchecked. The team is still alerted right away.
+ */
+export function needsConfirmation(state: AgentStateType): boolean {
+  return (
+    APPROVAL_PRIORITIES.includes(state.priority) &&
+    state.requiresApproval &&
+    state.confirmed === null
+  );
+}
+
 /**
  * Builds a full initial state for a new run.
  * With a checkpointer, any omitted field would be inherited from the thread's last checkpoint.
@@ -55,6 +76,9 @@ export function createInitialState(threadId: string, userInput: string): AgentSt
     reasoning: null,
     done: false,
     alertSent: false,
+    requiresApproval: false,
+    confirmed: null,
+    confirmationMessage: null,
     error: null,
     injectionDetected: false,
     ticketId: null,

@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { GraphNode } from '@langchain/langgraph';
+import { isGraphInterrupt, type GraphNode } from '@langchain/langgraph';
 import type { AgentState, AgentStateUpdate } from './state';
 import { errorMessage } from './nodes/node.utils';
 
@@ -14,6 +14,8 @@ const RESULT_FIELDS = [
   'tags',
   'injectionDetected',
   'alertSent',
+  'requiresApproval',
+  'confirmed',
   'ticketId',
   'error',
 ] as const;
@@ -33,6 +35,7 @@ const elapsedMs = (start: number) => Math.round((performance.now() - start) * 10
  * - debug: node started
  * - log:   node finished, with elapsed time and the fields it produced
  * - warn:  node finished but added an error (a fallback was used)
+ * - log:   node paused by interrupt() (waits for a human); not a failure
  * - error: node threw; the error is rethrown unchanged
  */
 export function withNodeLogging(name: string, run: AgentNode): AgentNode {
@@ -54,6 +57,15 @@ export function withNodeLogging(name: string, run: AgentNode): AgentNode {
       }
       return update;
     } catch (err) {
+      // interrupt() works by throwing: LangGraph catches it and saves a checkpoint
+      if (isGraphInterrupt(err)) {
+        logger.log(`Node interrupted: ${name} (waiting for a human)`, {
+          threadId,
+          node: name,
+          elapsedMs: elapsedMs(start),
+        });
+        throw err;
+      }
       logger.error(
         `Node failed: ${name}: ${errorMessage(err)}`,
         err instanceof Error ? err.stack : undefined,

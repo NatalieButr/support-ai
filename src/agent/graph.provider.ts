@@ -9,12 +9,22 @@ import { PrioritizeNode } from './nodes/prioritize.node';
 import { TagNode } from './nodes/tag.node';
 import { AlertNode } from './nodes/alert.node';
 import { SaveNode } from './nodes/save.node';
+import { ConfirmationNode } from './nodes/confirmation.node';
 
 export const AGENT_GRAPH = Symbol('AGENT_GRAPH');
 
 export const agentGraphProvider: Provider = {
   provide: AGENT_GRAPH,
-  inject: [GuardNode, ClassifyNode, PrioritizeNode, TagNode, AlertNode, SaveNode, CHECKPOINTER],
+  inject: [
+    GuardNode,
+    ClassifyNode,
+    PrioritizeNode,
+    TagNode,
+    AlertNode,
+    SaveNode,
+    ConfirmationNode,
+    CHECKPOINTER,
+  ],
   useFactory: (
     guard: GuardNode,
     classify: ClassifyNode,
@@ -22,6 +32,8 @@ export const agentGraphProvider: Provider = {
     tag: TagNode,
     alert: AlertNode,
     save: SaveNode,
+    confirmation: ConfirmationNode,
     checkpointer: PostgresSaver,
-  ): AgentGraph => buildAgentGraph({ guard, classify, prioritize, tag, alert, save }, checkpointer),
+  ): AgentGraph =>
+    buildAgentGraph({ guard, classify, prioritize, tag, alert, save, confirmation }, checkpointer),
 };

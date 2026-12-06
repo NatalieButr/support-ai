@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { Logger, type LoggerService } from '@nestjs/common';
-import type { GraphNode } from '@langchain/langgraph';
+import { GraphInterrupt, type GraphNode } from '@langchain/langgraph';
 import { withNodeLogging } from './node-logging';
 import { createInitialState, type AgentState, type AgentStateType } from './state';
 
@@ -106,5 +106,15 @@ describe('withNodeLogging', () => {
     expect(failed?.message).toBe('Node failed: saver: boom');
     expect(failed?.args[0]).toEqual(expect.stringContaining('Error: boom'));
     expect(failed?.args[1]).toMatchObject({ threadId: 'thread-42', node: 'saver' });
+  });
+
+  it('logs an interrupt as a pause, not a failure, and rethrows it', async () => {
+    const pause = new GraphInterrupt([{ value: 'confirm?' }]);
+    const node = withNodeLogging('confirmation', () => Promise.reject(pause));
+
+    await expect(run(node, state())).rejects.toBe(pause);
+
+    expect(find('error')).toBeUndefined();
+    expect(find('log')?.message).toBe('Node interrupted: confirmation (waiting for a human)');
   });
 });

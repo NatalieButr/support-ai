@@ -1,6 +1,12 @@
 // AgentState checks from the course (Pydantic model tests), against our zod StateSchema
 import { describe, expect, it } from '@jest/globals';
-import { AgentState, createInitialState, needsAlert, type AgentStateType } from './state';
+import {
+  AgentState,
+  createInitialState,
+  needsAlert,
+  needsConfirmation,
+  type AgentStateType,
+} from './state';
 
 const state = (overrides: Partial<AgentStateType> = {}) =>
   ({ ...createInitialState('test_001', 'Test message'), ...overrides }) as AgentStateType;
@@ -53,6 +59,9 @@ describe('createInitialState', () => {
       reasoning: null,
       done: false,
       alertSent: false,
+      requiresApproval: false,
+      confirmed: null,
+      confirmationMessage: null,
       error: null,
       injectionDetected: false,
       ticketId: null,
@@ -71,5 +80,29 @@ describe('needsAlert', () => {
 
   it.each(['high', 'medium', 'low', null] as const)('is false for priority %s', (priority) => {
     expect(needsAlert(state({ priority }))).toBe(false);
+  });
+});
+
+describe('needsConfirmation', () => {
+  const approval = { priority: 'high', requiresApproval: true } as const;
+
+  it('is true for a high ticket that needs approval and has no decision yet', () => {
+    expect(needsConfirmation(state(approval))).toBe(true);
+  });
+
+  it.each([true, false])('is false once a decision is made (confirmed=%s)', (confirmed) => {
+    expect(needsConfirmation(state({ ...approval, confirmed }))).toBe(false);
+  });
+
+  it('is false without the approval flag', () => {
+    expect(needsConfirmation(state({ priority: 'high' }))).toBe(false);
+  });
+
+  it('is true for a critical ticket that needs approval', () => {
+    expect(needsConfirmation(state({ ...approval, priority: 'critical' }))).toBe(true);
+  });
+
+  it.each(['medium', 'low', null] as const)('is false for priority %s', (priority) => {
+    expect(needsConfirmation(state({ ...approval, priority }))).toBe(false);
   });
 });

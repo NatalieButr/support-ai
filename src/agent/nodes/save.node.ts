@@ -11,6 +11,12 @@ export class SaveNode {
   constructor(private readonly prisma: PrismaService) {}
 
   readonly run: GraphNode<typeof AgentState> = async (state) => {
+    // Critical and human-approved tickets go straight into work
+    const status =
+      state.priority === 'critical' || (state.requiresApproval && state.confirmed === true)
+        ? 'in_progress'
+        : 'new';
+
     try {
       // Nested writes run in a single implicit transaction
       const ticket = await this.prisma.ticket.create({
@@ -20,6 +26,7 @@ export class SaveNode {
           category: state.category,
           priority: state.priority ?? 'medium',
           tags: state.tags ?? [],
+          status,
           history: {
             create: [
               { eventType: 'created' },

@@ -3,6 +3,8 @@ import type { ChatOllama } from '@langchain/ollama';
 import type { TelegramService } from '../../notifications/telegram.service';
 import type { AgentStateType } from '../state';
 import { AlertNode } from './alert.node';
+import { SaveNode } from './save.node';
+import type { PrismaService } from '../../db/prisma.service';
 import { ClassifyNode } from './classify.node';
 import { appendError, appendReasoning, normalizeWord } from './node.utils';
 import { PrioritizeNode } from './prioritize.node';
@@ -19,10 +21,17 @@ const baseState: AgentStateType = {
   reasoning: null,
   done: false,
   alertSent: false,
+  requiresApproval: false,
+  confirmed: null,
+  confirmationMessage: null,
   error: null,
   injectionDetected: false,
   ticketId: null,
 };
+
+// Fails fast (no retry delays): same shape as the ollama client's 404 error
+const httpError404 = () =>
+  Object.assign(new Error('model not found'), { name: 'ResponseError', status_code: 404 });
 
 function fakeLlm(answer: string | Error): ChatOllama {
   const invoke = jest.fn(() =>
@@ -73,6 +82,35 @@ describe('PrioritizeNode', () => {
     });
     expect(update.priority).toBe('medium');
     expect(update.reasoning).toBe('Category: technical | Priority: medium');
+  });
+
+  it('does not require approval for a regular request', async () => {
+    const update = await run(new PrioritizeNode(fakeLlm('low')));
+    expect(update).toMatchObject({ priority: 'low', requiresApproval: false });
+  });
+
+  it.each(['Прошу удалить мой аккаунт', 'Please REFUND my last payment', 'Хочу изменить пароль'])(
+    'requires approval and raises low/medium to high: %s',
+    async (userInput) => {
+      const update = await run(new PrioritizeNode(fakeLlm('medium')), { userInput });
+      expect(update).toMatchObject({ priority: 'high', requiresApproval: true });
+      expect(update.reasoning).toBe('Priority: medium | Requires approval');
+    },
+  );
+
+  it('keeps critical as is and still requires approval', async () => {
+    const update = await run(new PrioritizeNode(fakeLlm('critical')), {
+      userInput: 'Delete all data now',
+    });
+    expect(update).toMatchObject({ priority: 'critical', requiresApproval: true });
+  });
+
+  it('still requires approval when the LLM call fails', async () => {
+    const update = await run(new PrioritizeNode(fakeLlm(httpError404())), {
+      userInput: 'Удалить аккаунт',
+    });
+    expect(update).toMatchObject({ priority: 'high', requiresApproval: true });
+    expect(update.error).toBe('prioritization_failed: llm_http_404');
   });
 });
 
@@ -128,10 +166,47 @@ describe('AlertNode', () => {
     });
   });
 
+  it('tells a critical ticket from one awaiting approval, with priority in capitals', async () => {
+    const { service, sendMessage } = telegram(true);
+
+    await run(new AlertNode(service), { priority: 'critical' });
+    await run(new AlertNode(service), { priority: 'high', requiresApproval: true });
+
+    const [critical, approval] = sendMessage.mock.calls.map(([text]) => text);
+    expect(critical).toContain('Ticket needs attention');
+    expect(critical).toContain('CRITICAL');
+    expect(critical).toContain('saved and taken into work');
+    expect(approval).toContain('HIGH');
+    expect(approval).toContain('awaiting confirmation');
+  });
+
   it('records a failed send', async () => {
     const { service } = telegram(true, false);
     const update = await run(new AlertNode(service));
     expect(update.alertSent).toBe(false);
     expect(update.error).toBe('alert_failed: telegram request failed');
+  });
+});
+
+describe('SaveNode status', () => {
+  function prisma() {
+    const create = jest.fn((_args: { data: { status: string } }) => Promise.resolve({ id: 9 }));
+    return { service: { ticket: { create } } as unknown as PrismaService, create };
+  }
+
+  it.each([
+    ['a regular ticket', { priority: 'high' }, 'new'],
+    ['a critical ticket', { priority: 'critical' }, 'in_progress'],
+    [
+      'an approved ticket',
+      { priority: 'high', requiresApproval: true, confirmed: true },
+      'in_progress',
+    ],
+  ] as const)('saves %s as %s', async (_label, state, status) => {
+    const { service, create } = prisma();
+
+    await run(new SaveNode(service), state);
+
+    expect(create.mock.calls[0][0].data.status).toBe(status);
   });
 });
