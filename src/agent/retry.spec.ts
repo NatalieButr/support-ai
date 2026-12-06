@@ -4,7 +4,9 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@j
 import { Logger } from '@nestjs/common';
 import type { ChatOllama } from '@langchain/ollama';
 import {
+  failureCode,
   invokeWithTimeout,
+  isRetryableLlmError,
   LLM_MAX_ATTEMPTS,
   LlmTimeoutError,
   RetryExhaustedError,
@@ -111,17 +113,54 @@ describe('withRetry', () => {
     expect(fn).toHaveBeenCalledTimes(3);
   });
 
-  it('fails fast when shouldRetry returns false', async () => {
-    const fn = jest.fn<() => Promise<string>>().mockRejectedValue(new Error('model not found'));
+  it('fails fast with the original error when shouldRetry returns false', async () => {
+    const permanent = new Error('model not found');
+    const fn = jest.fn<() => Promise<string>>().mockRejectedValue(permanent);
 
     const { error, delays } = await retryWithDelays(fn, {
       attempts: 3,
       shouldRetry: () => false,
     });
 
-    expect(error).toMatchObject({ attempts: 1 });
+    // Like tenacity with retry_if_exception_type: a business error is raised as is
+    expect(error).toBe(permanent);
     expect(fn).toHaveBeenCalledTimes(1);
     expect(delays).toHaveLength(0);
+  });
+});
+
+/** Same shape as the ollama client's ResponseError (e.g. 404 for an unknown model). */
+const httpError = (status: number) =>
+  Object.assign(new Error(`HTTP ${status}`), { name: 'ResponseError', status_code: status });
+
+describe('isRetryableLlmError', () => {
+  it.each([
+    ['a network error', new TypeError('fetch failed')],
+    ['a timeout', new LlmTimeoutError('timed out')],
+    ['HTTP 500', httpError(500)],
+    ['HTTP 503', httpError(503)],
+    ['HTTP 408', httpError(408)],
+    ['HTTP 429', httpError(429)],
+  ])('retries %s', (_label, err) => {
+    expect(isRetryableLlmError(err)).toBe(true);
+  });
+
+  it.each([
+    ['HTTP 400', httpError(400)],
+    ['HTTP 404 (unknown model)', httpError(404)],
+  ])('does not retry %s', (_label, err) => {
+    expect(isRetryableLlmError(err)).toBe(false);
+  });
+});
+
+describe('failureCode', () => {
+  it.each([
+    [new RetryExhaustedError(3, new Error('x')), 'retry_exhausted'],
+    [httpError(404), 'llm_http_404'],
+    [new TypeError('boom'), 'TypeError'],
+    ['not an error', 'unknown_error'],
+  ])('maps %p to %s', (err, code) => {
+    expect(failureCode(err)).toBe(code);
   });
 });
 
@@ -182,6 +221,25 @@ describe('other LLM nodes with retry', () => {
 
     expect(invoke).toHaveBeenCalledTimes(LLM_MAX_ATTEMPTS);
     expect(update.priority).toBe('medium');
+    expect(update.error).toBe('prioritization_failed: retry_exhausted');
+  });
+
+  it('PrioritizeNode does not retry an unknown model (HTTP 404)', async () => {
+    const invoke = jest.fn<Invoke>().mockRejectedValue(httpError(404));
+
+    const update = await runNode(new PrioritizeNode(llmWith(invoke)));
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(update.priority).toBe('medium');
+    expect(update.error).toBe('prioritization_failed: llm_http_404');
+  });
+
+  it('PrioritizeNode retries a server error (HTTP 500)', async () => {
+    const invoke = jest.fn<Invoke>().mockRejectedValue(httpError(500));
+
+    const update = await runNode(new PrioritizeNode(llmWith(invoke)));
+
+    expect(invoke).toHaveBeenCalledTimes(LLM_MAX_ATTEMPTS);
     expect(update.error).toBe('prioritization_failed: retry_exhausted');
   });
 

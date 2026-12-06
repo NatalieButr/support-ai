@@ -76,6 +76,16 @@ describe('ClassifyNode retry behaviour', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
+  it('returns only the fields it changes (a state delta)', async () => {
+    const { invoke, llm } = createFakeLlm();
+    invoke.mockResolvedValue(llmReply('technical'));
+
+    const result = await runNode(new ClassifyNode(llm), makeState('Не могу войти в аккаунт'));
+
+    // No threadId/userInput/error: LangGraph merges the delta into the state
+    expect(Object.keys(result).sort()).toEqual(['category', 'reasoning']);
+  });
+
   it('calls the LLM with a per-attempt deadline', async () => {
     const { invoke, llm } = createFakeLlm();
     invoke.mockRejectedValueOnce(new Error('Network error')).mockResolvedValue(llmReply('feature'));

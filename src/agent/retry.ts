@@ -19,7 +19,7 @@ export interface RetryOptions {
   baseDelayMs?: number;
   /** Upper bound for a single delay. */
   maxDelayMs?: number;
-  /** Return false to fail fast (e.g. on validation or 4xx errors). */
+  /** Return false to fail fast (e.g. on validation or 4xx errors): the error is rethrown as is. */
   shouldRetry?: (err: unknown) => boolean;
   /** Hook for logging each retry. */
   onRetry?: (err: unknown, attempt: number, delayMs: number) => void;
@@ -54,8 +54,10 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
     try {
       return await fn();
     } catch (err) {
+      // A permanent error: retrying cannot help, so the caller sees the original error
+      if (!shouldRetry(err)) throw err;
       lastError = err;
-      if (made >= attempts || !shouldRetry(err)) break;
+      if (made >= attempts) break;
 
       // Exponential backoff: 1s, 2s, 4s... capped, with jitter to avoid retry storms
       const exp = Math.min(maxDelayMs, baseDelayMs * 2 ** (made - 1));
@@ -98,6 +100,25 @@ export function invokeWithTimeout(
   });
 }
 
+// Client errors the same request will hit again. 408 (timeout) and 429 (rate limit) pass with time
+const RETRYABLE_CLIENT_STATUSES = new Set([408, 429]);
+
+/** HTTP status of an Ollama ResponseError (e.g. 404 "model not found"), if the error has one. */
+export function llmHttpStatus(err: unknown): number | undefined {
+  const status = (err as { status_code?: unknown } | null)?.status_code;
+  return typeof status === 'number' ? status : undefined;
+}
+
+/**
+ * Whether an LLM call error is worth another attempt. Network errors, timeouts and 5xx are;
+ * 4xx answers (unknown model, bad request) are not: they would only add backoff delays.
+ */
+export function isRetryableLlmError(err: unknown): boolean {
+  const status = llmHttpStatus(err);
+  if (status === undefined || status < 400 || status >= 500) return true;
+  return RETRYABLE_CLIENT_STATUSES.has(status);
+}
+
 export function invokeLlmWithRetry(
   llm: ChatOllama,
   prompt: string,
@@ -108,6 +129,7 @@ export function invokeLlmWithRetry(
   // A fresh deadline per attempt, so a hung call becomes a retryable error
   return withRetry(() => invokeWithTimeout(llm, prompt, LLM_CALL_TIMEOUT_MS), {
     attempts: LLM_MAX_ATTEMPTS,
+    shouldRetry: isRetryableLlmError,
     onRetry: (err, attempt, delayMs) =>
       logger.warn(
         `LLM call failed (attempt ${attempt}/${LLM_MAX_ATTEMPTS}), retrying in ${delayMs} ms: ${errorMessage(err)}`,
@@ -121,6 +143,8 @@ export function invokeLlmWithRetry(
  */
 export function failureCode(err: unknown): string {
   if (err instanceof RetryExhaustedError) return 'retry_exhausted';
+  const status = llmHttpStatus(err);
+  if (status !== undefined) return `llm_http_${status}`;
   if (err instanceof Error) return err.name;
   return 'unknown_error';
 }
