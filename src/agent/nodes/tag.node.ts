@@ -7,9 +7,25 @@ import { failureCode, invokeLlmWithRetry, RetryExhaustedError } from '../retry';
 import { appendError, appendReasoning, errorMessage } from './node.utils';
 
 export const ALLOWED_TAGS = [
-  'login', 'password', 'access', 'payment', 'billing', 'subscription',
-  'refund', 'bug', 'error', 'crash', 'feature', 'improvement', 'ui', 'ux',
-  'api', 'integration', 'mobile', 'web', 'documentation',
+  'login',
+  'password',
+  'access',
+  'payment',
+  'billing',
+  'subscription',
+  'refund',
+  'bug',
+  'error',
+  'crash',
+  'feature',
+  'improvement',
+  'ui',
+  'ux',
+  'api',
+  'integration',
+  'mobile',
+  'web',
+  'documentation',
 ] as const;
 
 const MAX_TAGS = 3;
@@ -51,7 +67,18 @@ export class TagNode {
   constructor(@Inject(LLM) private readonly llm: ChatOllama) {}
 
   readonly run: GraphNode<typeof AgentState> = async (state) => {
-    const prompt = `...`; // unchanged
+    const prompt = `You assign tags to a support ticket.
+Pick 0-${MAX_TAGS} most relevant tags from the list:
+
+${ALLOWED_TAGS.join(', ')}
+
+Category: ${state.category ?? 'other'}
+Priority: ${state.priority ?? 'medium'}
+Text: ${state.userInput}
+
+Answer with ONLY a valid JSON array of strings: ["login", "bug"] or []
+
+Tags:`;
 
     try {
       const response = await invokeLlmWithRetry(this.llm, prompt, this.logger);
@@ -69,8 +96,8 @@ export class TagNode {
         tags: null,
         error: appendError(state.error, `tagging_failed: ${failureCode(err)}`),
         reasoning: appendReasoning(
-            state.reasoning,
-            exhausted ? 'Tagging error: retries exhausted' : 'Response validation error',
+          state.reasoning,
+          exhausted ? 'Tagging error: retries exhausted' : 'Response validation error',
         ),
       };
     }
