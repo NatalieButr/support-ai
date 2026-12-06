@@ -1,13 +1,13 @@
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { MAX_INPUT_LENGTH } from '../../security/sanitize';
 
 export class CreateTicketDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(5)
-  @MaxLength(5000)
+  @MaxLength(MAX_INPUT_LENGTH)
   userInput!: string;
-
 
   // Optional client-provided session id; generated on the server if omitted
   @IsOptional()
