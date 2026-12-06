@@ -1,7 +1,7 @@
 # Full stack in Docker: Postgres + migrations + the app. Ollama stays on the host machine.
 #   docker compose up --build -d
 #   curl http://localhost:3000/health/ready
-# Settings (LLM, LangSmith, Telegram, SECRET_KEY...) come from .env;
+# Settings (LLM, LangSmith, Telegram...) come from .env;
 # DATABASE_URL and OLLAMA_BASE_URL are overridden below to work inside the Docker network.
 
 x-db-url: &db-url postgresql://${POSTGRES_USER:-support}:${POSTGRES_PASSWORD:-support_pass}@db:5432/${POSTGRES_DB:-support_db}

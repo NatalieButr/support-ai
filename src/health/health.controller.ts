@@ -1,9 +1,12 @@
 import { Controller, Get, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { errorMessage } from '../agent/nodes/node.utils';
+import { SkipRateLimit } from '../security/rate-limit.guard';
 import { HealthService } from './health.service';
 
 const now = () => new Date().toISOString();
 
+// Probes from Docker and monitoring must never be rate limited
+@SkipRateLimit()
 @Controller('health')
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);

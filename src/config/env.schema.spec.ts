@@ -5,7 +5,6 @@ import { EnvSchema } from './env.schema';
 const base = {
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
   LLM_MODEL: 'llama3.1:latest',
-  SECRET_KEY: 'x'.repeat(32),
 };
 
 const issuesFor = (env: Record<string, string>) => {

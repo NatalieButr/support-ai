@@ -39,12 +39,10 @@ export const EnvSchema = z
     // === APP ===
     APP_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     APP_ENV: z.enum(['dev', 'prod']).default('dev'),
-    SECRET_KEY: z.string().min(32, 'SECRET_KEY should be more than 32'),
 
     // === Telegram ===
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID: z.string().optional(),
-    ALERT_PRIORITY_THRESHOLD: z.enum(['critical', 'high', 'medium', 'low']).default('critical'),
 
     // === Security ===
     CORS_ORIGINS: z
@@ -56,6 +54,7 @@ export const EnvSchema = z
           .map((s) => s.trim())
           .filter(Boolean),
       ),
+    // Requests per minute per client IP for the tickets API (health checks are not limited)
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(60),
   })
   .superRefine((env, ctx) => {

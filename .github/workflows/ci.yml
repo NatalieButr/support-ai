@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # The e2e test boots the whole app, so it needs a real database
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: support
+          POSTGRES_PASSWORD: support_pass
+          POSTGRES_DB: support_db
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U support -d support_db"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://support:support_pass@localhost:5432/support_db
+      LLM_MODEL: llama3.1:latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npx tsc --noEmit -p tsconfig.json
+      - run: npm run lint
+      - run: npm test
+      - run: npm run db:deploy
+      - run: npm run test:e2e
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target runtime -t support-ai .

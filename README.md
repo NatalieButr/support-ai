@@ -1,126 +1,166 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# SupportAI
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+An AI support agent that talks to customers, turns their requests into classified tickets and asks a human before acting on sensitive ones.
 
-## Description
+Built with **NestJS 12**, **LangGraph.js** and a local LLM (**Ollama**, llama3.1). Ticket data lives in **PostgreSQL** via **Prisma**, and the agent's state is checkpointed to Postgres, so dialogs and paused approvals survive restarts. Critical tickets raise **Telegram** alerts.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Features
 
-## Project setup
+- **Conversational agent**: every message gets an LLM reply that takes the dialog history into account (the last 10 messages go into the prompt, up to 50 are kept).
+- **Ticket pipeline**: the first message of a dialog is classified (category), prioritized (`low` … `critical`), tagged and saved. Follow-ups only get a reply, so no duplicate tickets are created.
+- **Human in the loop**: requests to delete data, reset passwords, cancel or refund are marked for approval. The graph pauses with `interrupt()`, the team gets a Telegram alert and the ticket is saved only after `POST /tickets/confirm` with `yes`.
+- **Durable state**: LangGraph checkpoints in Postgres. A server restart continues the dialog or a pending approval from where it stopped.
+- **Prompt-injection defence**: input sanitization (Unicode NFKC, control characters), a blocklist of injection patterns, a guard node that flags suspicious tickets without calling the LLM, and customer text wrapped in `<user_data>` blocks in every prompt.
+- **Resilient LLM calls**: per-attempt timeouts and retries with exponential backoff. Permanent errors (4xx except 408/429) are not retried. Every node has a safe fallback, so a failing LLM degrades the answer instead of failing the request.
+- **Observability**: structured JSON logs in production (customer text is never logged), per-node logging, optional LangSmith tracing, and `/health`, `/health/ready` and `/health/metrics` endpoints.
+- **Rate limiting**: a per-IP limit on the API (`RATE_LIMIT_PER_MINUTE`, with `429`, `Retry-After` and `X-RateLimit-*` headers); health probes are exempt.
+- **Docker**: multi-stage image (non-root, healthcheck) plus a Compose stack with Postgres and a one-shot migration job.
 
-```bash
-$ npm install
+## How the agent works
+
+```mermaid
+flowchart TD
+    START([message]) --> chat
+    chat -->|goodbye| closed([closed])
+    chat -->|ticket already saved| dialog_end([reply only])
+    chat -->|new ticket| guard
+    guard -->|injection detected| saver
+    guard --> classifier --> prioritizer --> tagger
+    tagger -->|critical or needs approval| alert
+    tagger --> saver
+    alert -->|needs approval| confirmation{{"confirmation<br/>(interrupt, waits for a human)"}}
+    alert --> saver
+    confirmation -->|yes| saver
+    confirmation -->|no| rejected([rejected, not saved])
+    saver --> done([saved])
 ```
 
-## Compile and run the project
+Each node is an injectable NestJS provider (`src/agent/nodes`), and the graph is assembled in [`src/agent/graph.ts`](src/agent/graph.ts). The state schema is defined with zod, and the message history has its own reducer ([`src/agent/state.ts`](src/agent/state.ts)).
+
+## API
+
+| Method | Path                                          | Description                                                                                                                                                                 |
+| ------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/tickets`                                    | Start a dialog: `{ "userInput": "...", "threadId"?: "..." }`. Returns `201` with a saved ticket, `202` when it awaits approval, or `200` when the message closes the dialog |
+| `POST` | `/tickets/chat/:threadId/messages`            | Send a follow-up message: `{ "content": "..." }`                                                                                                                            |
+| `GET`  | `/tickets/chat/:threadId`                     | Dialog history and state                                                                                                                                                    |
+| `POST` | `/tickets/confirm`                            | Approve or reject a paused ticket: `{ "threadId": "...", "decision": "yes" \| "no" }`                                                                                       |
+| `GET`  | `/tickets`                                    | List tickets, with filters `threadId`, `status`, `priority`, `limit` and `offset`                                                                                           |
+| `GET`  | `/tickets/:id`                                | One ticket                                                                                                                                                                  |
+| `GET`  | `/health`, `/health/ready`, `/health/metrics` | Liveness, dependency readiness (DB and LLM), ticket metrics                                                                                                                 |
+
+Concurrent requests to the same thread get `409 Conflict`; clients over the rate limit get `429 Too Many Requests`.
+
+### Example
 
 ```bash
-# development
-$ npm run start
+# A sensitive request pauses for approval (202)
+curl -s localhost:3000/tickets -H 'Content-Type: application/json' \
+  -d '{"threadId":"demo-1","userInput":"I want to delete my account"}'
 
-# watch mode
-$ npm run start:dev
+# Approve it: the ticket is saved as in_progress
+curl -s localhost:3000/tickets/confirm -H 'Content-Type: application/json' \
+  -d '{"threadId":"demo-1","decision":"yes"}'
 
-# production mode
-$ npm run start:prod
+# Continue the dialog
+curl -s localhost:3000/tickets/chat/demo-1/messages -H 'Content-Type: application/json' \
+  -d '{"content":"How long will it take?"}'
 ```
 
-## Run tests
+## Getting started
+
+### Requirements
+
+- Node.js 22+
+- PostgreSQL 15+ (or Docker)
+- [Ollama](https://ollama.com) with the model pulled: `ollama pull llama3.1`
+
+### Local run
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm install
+cp .env.example .env     # then check DATABASE_URL
+npm run check:env        # validates Node, packages and .env
+npm run db:deploy        # applies Prisma migrations
+npm run db:generate
+npm run start:dev
 ```
 
-## Deployment
+### Docker
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+The Compose stack runs Postgres, applies migrations and starts the app. Ollama stays on the host and is reached through `host.docker.internal`.
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+cp .env.example .env
+docker compose up --build -d
+curl localhost:3000/health/ready
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+## Configuration
 
-## Observability
+All settings come from `.env` and are validated at startup with zod ([`src/config/env.schema.ts`](src/config/env.schema.ts)); see [`.env.example`](.env.example) for the full list.
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+| Variable                                                                           | Purpose                                             |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `DATABASE_URL`                                                                     | Postgres connection string                          |
+| `OLLAMA_BASE_URL`, `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_NUM_CTX`, `LLM_MAX_TOKENS` | LLM settings                                        |
+| `APP_PORT`, `APP_ENV`                                                              | Port; `dev` for readable logs, `prod` for JSON logs |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`                                           | Alerts; leave them empty to disable alerts          |
+| `LANGSMITH_*`                                                                      | Optional tracing                                    |
+| `CORS_ORIGINS`                                                                     | Allowed origins, comma-separated                    |
+| `RATE_LIMIT_PER_MINUTE`                                                            | Requests per minute per client IP                   |
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+## Testing
 
 ```bash
-$ npx @nestjs/observe link
+npm test               # unit tests (no DB or LLM needed)
+npm run test:e2e       # e2e test, needs Postgres
+npm run lint
 ```
 
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+The unit tests cover:
 
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
+- the security layer;
+- retry and fallback logic;
+- graph routing;
+- the HIL flow;
+- dialog history;
+- the ticket service.
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+Recovery tests ([`src/agent/recovery.spec.ts`](src/agent/recovery.spec.ts)) run the real nodes with only the LLM, DB and Telegram faked. They check that a dialog and a pending approval continue on a freshly built graph.
 
-## Resources
+Manual scripts against a real Postgres and Ollama:
 
-Check out a few resources that may come in handy when working with NestJS:
+```bash
+npm run agent:test           # run the graph on sample tickets
+npm run checkpoints:test     # persistence, crash recovery, thread isolation, dialog after restart
+npm run checkpoints:cleanup -- --keep 50  # keep the latest 50 checkpoints per thread
+npm run db:test              # DB connection and queries (rolled back)
+```
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+## Project structure
 
-## Support
+```
+src/
+  agent/          LangGraph graph, state, nodes, retry logic, checkpointer
+  tickets/        REST controller, service, repository, DTOs
+  security/       sanitization, injection detection, prompt helpers, rate limit
+  notifications/  Telegram client
+  health/         liveness, readiness and metrics
+  logging/        app logger and HTTP logging middleware
+  config/         env schema
+  db/             Prisma service
+prisma/           schema and migrations
+scripts/          manual checks and maintenance
+```
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+## Known limitations
 
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+- The default llama3.1 8B model sometimes invents product details or mixes languages. A larger model gives better replies.
+- The per-thread lock and the rate limit counters are in memory. Running several instances would need a shared store such as Redis.
 
 ## License
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+[MIT](LICENSE)

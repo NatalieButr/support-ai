@@ -49,9 +49,6 @@ function checkConfig(): boolean {
         return false;
     }
 
-    if (result.data.SECRET_KEY.startsWith('change-me')) {
-        console.log('SECRET_KEY is not set (using the example value)');
-    }
     console.log(`Configuration: loaded (mode: ${result.data.APP_ENV}, model: ${result.data.LLM_MODEL})`);
     return true;
 }
