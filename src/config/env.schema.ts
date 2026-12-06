@@ -9,6 +9,7 @@ export const EnvSchema = z.object({
   LLM_MODEL: z.string().min(1),
   LLM_TEMPERATURE: z.coerce.number().min(0).max(1).default(0.1),
   LLM_NUM_CTX: z.coerce.number().int().positive().default(4096),
+  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(2048),
 
   // === LangSmith ===
   LANGSMITH_TRACING: z

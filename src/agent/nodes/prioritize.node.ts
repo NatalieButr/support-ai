@@ -1,0 +1,49 @@
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ChatOllama } from '@langchain/ollama';
+import type { GraphNode } from '@langchain/langgraph';
+import { LLM } from '../llm.provider';
+import { AgentState, TICKET_PRIORITIES, type TicketPriorityValue } from '../state';
+import { appendError, appendReasoning, errorMessage, normalizeWord } from './node.utils';
+
+@Injectable()
+export class PrioritizeNode {
+  private readonly logger = new Logger(PrioritizeNode.name);
+
+  constructor(@Inject(LLM) private readonly llm: ChatOllama) {}
+
+  readonly run: GraphNode<typeof AgentState> = async (state) => {
+    const prompt = `You determine the priority of a support ticket.
+Rate the urgency on the scale: critical, high, medium, low.
+
+Criteria:
+- critical: blocking issue, security threat, mass outage
+- high: an important feature is broken, business processes are affected
+- medium: a regular question, a non-urgent improvement
+- low: cosmetic fix, a question with no urgency
+
+Ticket category: ${state.category ?? 'unknown'}
+Request text: ${state.userInput}
+
+Answer with ONLY one word: critical, high, medium or low.
+Do not use punctuation.
+Priority:`;
+
+    try {
+      const response = await this.llm.invoke(prompt);
+      const raw = normalizeWord(response.text);
+
+      const priority: TicketPriorityValue = (TICKET_PRIORITIES as readonly string[]).includes(raw)
+        ? (raw as TicketPriorityValue)
+        : 'medium';
+
+      return { priority, reasoning: appendReasoning(state.reasoning, `Priority: ${priority}`) };
+    } catch (err) {
+      this.logger.warn(`Prioritization failed: ${errorMessage(err)}`);
+      return {
+        priority: 'medium',
+        error: appendError(state.error, `prioritization_failed: ${errorMessage(err)}`),
+        reasoning: appendReasoning(state.reasoning, 'Prioritization error'),
+      };
+    }
+  };
+}

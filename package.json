@@ -6,6 +6,7 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
+    "agent:test": "ts-node scripts/test-graph.ts",
     "build": "nest build",
     "check:env": "tsx scripts/check-env.ts",
     "deploy": "nest deploy",

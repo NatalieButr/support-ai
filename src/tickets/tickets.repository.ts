@@ -7,21 +7,6 @@ import { ListTicketsQuery } from './dto/list-tickets.query';
 export class TicketsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Create a ticket and its first history entry atomically
-  async create(userInput: string): Promise<Ticket> {
-    return this.prisma.$transaction(async (tx) => {
-      const ticket = await tx.ticket.create({
-        data: { userInput, threadId: randomUUID() },
-      });
-
-      await tx.ticketHistory.create({
-        data: { ticketId: ticket.id, eventType: 'created', newValue: ticket.status },
-      });
-
-      return ticket;
-    });
-  }
-
   findById(id: number): Promise<Ticket | null> {
     return this.prisma.ticket.findUnique({ where: { id } });
   }

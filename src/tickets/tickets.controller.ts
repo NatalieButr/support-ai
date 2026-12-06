@@ -17,11 +17,6 @@ import { ListTicketsQuery } from './dto/list-tickets.query';
 export class TicketsController {
   constructor(private readonly service: TicketsService) {}
 
-  @Post()
-  @HttpCode(HttpStatus.CREATED)
-  create(@Body() dto: CreateTicketDto) {
-    return this.service.create(dto.userInput);
-  }
 
   @Get()
   findMany(@Query() query: ListTicketsQuery) {
