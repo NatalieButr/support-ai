@@ -62,11 +62,7 @@ describe('ClassifyNode', () => {
     expect(update.category).toBe('other');
   });
 
-  it('records the error when the LLM fails', async () => {
-    const update = await run(new ClassifyNode(fakeLlm(new Error('down'))));
-    expect(update.category).toBe('other');
-    expect(update.error).toBe('classification_failed: down');
-  });
+  // LLM failures and retries are covered in classify.node.spec.ts
 });
 
 describe('PrioritizeNode', () => {
@@ -86,10 +82,16 @@ describe('TagNode', () => {
     expect(update.tags).toEqual(['login', 'bug', 'error']);
   });
 
-  it('returns null tags when the model gives none', async () => {
-    const update = await run(new TagNode(fakeLlm('no tags')));
+  it('returns null tags without an error for an empty array', async () => {
+    const update = await run(new TagNode(fakeLlm('[]')));
     expect(update.tags).toBeNull();
     expect(update.error).toBeUndefined();
+  });
+
+  it('reports an answer without a JSON array as a validation error', async () => {
+    const update = await run(new TagNode(fakeLlm('no tags')));
+    expect(update.tags).toBeNull();
+    expect(update.error).toBe('tagging_failed: TagValidationError');
   });
 
   it('reports malformed JSON as a tagging error', async () => {
