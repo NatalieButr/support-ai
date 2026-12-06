@@ -4,6 +4,7 @@ import type { GraphNode } from '@langchain/langgraph';
 import { LLM } from '../llm.provider';
 import { AgentState, TICKET_PRIORITIES, type TicketPriorityValue } from '../state';
 import { appendError, appendReasoning, errorMessage, normalizeWord } from './node.utils';
+import { failureCode, invokeLlmWithRetry, RetryExhaustedError } from '../retry';
 
 @Injectable()
 export class PrioritizeNode {
@@ -29,20 +30,25 @@ Do not use punctuation.
 Priority:`;
 
     try {
-      const response = await this.llm.invoke(prompt);
+      const response = await invokeLlmWithRetry(this.llm, prompt, this.logger);
       const raw = normalizeWord(response.text);
 
       const priority: TicketPriorityValue = (TICKET_PRIORITIES as readonly string[]).includes(raw)
-        ? (raw as TicketPriorityValue)
-        : 'medium';
+          ? (raw as TicketPriorityValue)
+          : 'medium';
 
       return { priority, reasoning: appendReasoning(state.reasoning, `Priority: ${priority}`) };
     } catch (err) {
-      this.logger.warn(`Prioritization failed: ${errorMessage(err)}`);
+      this.logger.error(`Prioritization failed: ${errorMessage(err)}`);
+
+      const exhausted = err instanceof RetryExhaustedError;
       return {
         priority: 'medium',
-        error: appendError(state.error, `prioritization_failed: ${errorMessage(err)}`),
-        reasoning: appendReasoning(state.reasoning, 'Prioritization error'),
+        error: appendError(state.error, `prioritization_failed: ${failureCode(err)}`),
+        reasoning: appendReasoning(
+            state.reasoning,
+            exhausted ? 'Prioritization error: retries exhausted' : 'Prioritization error',
+        ),
       };
     }
   };

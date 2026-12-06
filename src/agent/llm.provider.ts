@@ -17,5 +17,7 @@ export const llmProvider: Provider = {
       temperature: config.get('LLM_TEMPERATURE', { infer: true }),
       numPredict: config.get('LLM_MAX_TOKENS', { infer: true }),
       numCtx: config.get('LLM_NUM_CTX', { infer: true }),
+      // Disable LangChain's built-in retries: retry policy lives in agent/retry.ts
+      maxRetries: 0,
     }),
 };
