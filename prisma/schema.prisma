@@ -1,0 +1,59 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TicketStatus {
+  new
+  processing
+  processed
+  failed
+}
+
+enum TicketPriority {
+  low
+  medium
+  high
+  critical
+}
+
+model Ticket {
+  id            String          @id @default(uuid()) @db.Uuid
+  text          String
+  sanitizedText String?         @map("sanitized_text")
+  category      String?
+  priority      TicketPriority?
+  tags          String[]        @default([])
+  status        TicketStatus    @default(new)
+  threadId      String          @unique @map("thread_id")
+  error         String?
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+
+  history TicketHistory[]
+
+  @@index([status])
+  @@index([priority])
+  @@map("tickets")
+}
+
+model TicketHistory {
+  id        Int      @id @default(autoincrement())
+  ticketId  String   @map("ticket_id") @db.Uuid
+  field     String
+  oldValue  String?  @map("old_value")
+  newValue  String?  @map("new_value")
+  changedBy String   @default("agent") @map("changed_by")
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+  @@map("ticket_history")
+}
