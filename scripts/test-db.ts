@@ -1,46 +1,88 @@
+/**
+ * Database connection and basic operations test.
+ * Run: npm run db:test
+ */
 import 'dotenv/config';
-import { randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../src/generated/prisma/client';
+import {
+    Prisma,
+    PrismaClient,
+    TicketPriority,
+    TicketStatus,
+} from '../src/generated/prisma/client';
 
-async function main(): Promise<void> {
+// Sentinel error used to force a rollback at the end of the test transaction
+class RollbackSignal extends Error {}
+
+async function testConnection(prisma: PrismaClient): Promise<boolean> {
+    try {
+        // Simple query to verify the connection
+        await prisma.$queryRaw`SELECT 1`;
+        console.log('✅ Database connection: OK');
+
+        await prisma.$transaction(async (tx) => {
+            // Test insert (rolled back below, so the database stays clean)
+            const testTicket = await tx.ticket.create({
+                data: {
+                    threadId: 'test_session_123',
+                    userInput: 'Test ticket',
+                    category: 'technical',
+                    priority: TicketPriority.low,
+                    status: TicketStatus.new,
+                },
+            });
+            console.log(`✅ Ticket created: id=${testTicket.id}`);
+
+            // Test read
+            const ticket = await tx.ticket.findUnique({ where: { id: testTicket.id } });
+            if (ticket) {
+                console.log(
+                    `✅ Ticket read back: <Ticket(id=${ticket.id}, thread_id='${ticket.threadId}', priority=${ticket.priority})>`,
+                );
+            } else {
+                console.log('⚠️  Could not read the created ticket');
+            }
+
+            // Abort the transaction to roll back all test changes
+            throw new RollbackSignal();
+        });
+
+        return true;
+    } catch (error) {
+        if (error instanceof RollbackSignal) {
+            console.log('✅ Test changes rolled back');
+            return true;
+        }
+        if (error instanceof Prisma.PrismaClientKnownRequestError) {
+            console.log(`❌ Database error [${error.code}]: ${error.message}`);
+            return false;
+        }
+        console.log(`❌ Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
+    }
+}
+
+async function main(): Promise<number> {
+    console.log('🔍 Testing database connection...\n');
+
     const prisma = new PrismaClient({
         adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
     });
 
     try {
-        console.log('🔍 Checking database connection...\n');
+        const success = await testConnection(prisma);
 
-        await prisma.$queryRaw`SELECT 1`;
-        console.log('✅ Connection: OK');
-
-        const ticket = await prisma.ticket.create({
-            data: {
-                text: 'Payment page returns 500',
-                threadId: `test-${randomUUID()}`,
-                history: {
-                    create: { field: 'status', newValue: 'new', changedBy: 'test-script' },
-                },
-            },
-            include: { history: true },
-        });
-        console.log(`✅ Ticket created: ${ticket.id} (status: ${ticket.status})`);
-        console.log(`✅ History entries: ${ticket.history.length}`);
-
-        const found = await prisma.ticket.findUnique({ where: { id: ticket.id } });
-        console.log(`✅ Ticket read back: "${found?.text}"`);
-
-        await prisma.ticket.delete({ where: { id: ticket.id } });
-        const historyLeft = await prisma.ticketHistory.count({ where: { ticketId: ticket.id } });
-        console.log(`✅ Ticket deleted, history cascade: ${historyLeft === 0 ? 'OK' : 'FAILED'}`);
-
-        console.log('\n🎉 Database is ready!');
-    } catch (error) {
-        console.error('❌ Database check failed:', error);
-        process.exitCode = 1;
+        console.log();
+        if (success) {
+            console.log('🎉 Database is ready!');
+            return 0;
+        }
+        console.log('⚠️  Check DATABASE_URL and database availability');
+        return 1;
     } finally {
+        // Always close the connection pool, even on failure
         await prisma.$disconnect();
     }
 }
 
-main();
+main().then((code) => process.exit(code));

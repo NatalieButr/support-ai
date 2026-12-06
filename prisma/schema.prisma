@@ -9,48 +9,53 @@ datasource db {
   provider = "postgresql"
 }
 
-enum TicketStatus {
-  new
-  processing
-  processed
-  failed
-}
-
 enum TicketPriority {
   low
   medium
   high
   critical
+
+  @@map("ticket_priority")
+}
+
+enum TicketStatus {
+  new
+  in_progress
+  resolved
+  closed
+
+  @@map("ticket_status")
 }
 
 model Ticket {
-  id            String          @id @default(uuid()) @db.Uuid
-  text          String
-  sanitizedText String?         @map("sanitized_text")
-  category      String?
-  priority      TicketPriority?
-  tags          String[]        @default([])
-  status        TicketStatus    @default(new)
-  threadId      String          @unique @map("thread_id")
-  error         String?
-  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  id        Int    @id @default(autoincrement())
+
+  threadId  String @map("thread_id") @db.VarChar(64)
+  userInput String @map("user_input") @db.Text
+
+  category  String?        @db.VarChar(64)
+  priority  TicketPriority @default(medium)
+  tags      String[]
+
+  status    TicketStatus @default(new)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   history TicketHistory[]
 
-  @@index([status])
-  @@index([priority])
+  @@index([threadId])
   @@map("tickets")
 }
 
 model TicketHistory {
-  id        Int      @id @default(autoincrement())
-  ticketId  String   @map("ticket_id") @db.Uuid
-  field     String
-  oldValue  String?  @map("old_value")
-  newValue  String?  @map("new_value")
-  changedBy String   @default("agent") @map("changed_by")
-  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz
+  id        Int     @id @default(autoincrement())
+  ticketId  Int     @map("ticket_id")
+
+  eventType String  @map("event_type") @db.VarChar(64)
+  oldValue  String? @map("old_value") @db.Text
+  newValue  String? @map("new_value") @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
