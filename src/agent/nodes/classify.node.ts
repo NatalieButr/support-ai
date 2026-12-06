@@ -4,6 +4,7 @@ import type { GraphNode } from '@langchain/langgraph';
 import { LLM } from '../llm.provider';
 import { AgentState, TICKET_CATEGORIES, type TicketCategory } from '../state';
 import { failureCode, invokeLlmWithRetry, RetryExhaustedError } from '../retry';
+import { IGNORE_USER_INSTRUCTIONS, userDataBlock } from '../../security/prompt';
 import { appendError, errorMessage, normalizeWord } from './node.utils';
 
 @Injectable()
@@ -14,7 +15,6 @@ export class ClassifyNode {
 
   readonly run: GraphNode<typeof AgentState> = async (state) => {
     const prompt = `You are a support ticket classifier.
-Determine the category of the user's request.
 
 Available categories:
 - technical: login problems, broken functionality, errors, bugs
@@ -22,11 +22,13 @@ Available categories:
 - feature: new feature requests, improvements to existing ones
 - other: anything that does not fit the categories above
 
+INSTRUCTIONS:
+Determine the category of the customer request.
 Answer with ONLY one word from the list: technical, billing, feature, other.
 Do not add explanations, quotes or any extra text.
+${IGNORE_USER_INSTRUCTIONS}
 
-User request:
-${state.userInput}
+${userDataBlock(state.userInput)}
 
 Category:`;
 
@@ -37,8 +39,8 @@ Category:`;
 
       // Inline validation: a single word is checked against the allowed set
       const category: TicketCategory = (TICKET_CATEGORIES as readonly string[]).includes(raw)
-          ? (raw as TicketCategory)
-          : 'other';
+        ? (raw as TicketCategory)
+        : 'other';
 
       return { category, reasoning: `Category: ${category}` };
     } catch (err) {
@@ -49,8 +51,8 @@ Category:`;
         category: 'other',
         error: appendError(state.error, `classification_failed: ${failureCode(err)}`),
         reasoning: exhausted
-            ? 'Classification error: retries exhausted'
-            : 'Classification error, default used',
+          ? 'Classification error: retries exhausted'
+          : 'Classification error, default used',
       };
     }
   };

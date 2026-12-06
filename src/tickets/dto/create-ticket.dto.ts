@@ -1,9 +1,12 @@
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
-import { MAX_INPUT_LENGTH } from '../../security/sanitize';
+import { MAX_INPUT_LENGTH, sanitizeInput } from '../../security/sanitize';
 
 export class CreateTicketDto {
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  // Clean only (no truncation): oversized input must fail @MaxLength, not be silently cut
+  @Transform(({ value }) =>
+    typeof value === 'string' ? sanitizeInput(value, Number.MAX_SAFE_INTEGER) : value,
+  )
   @IsString()
   @MinLength(5)
   @MaxLength(MAX_INPUT_LENGTH)

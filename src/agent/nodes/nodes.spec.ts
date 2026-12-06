@@ -20,6 +20,7 @@ const baseState: AgentStateType = {
   done: false,
   alertSent: false,
   error: null,
+  injectionDetected: false,
   ticketId: null,
 };
 

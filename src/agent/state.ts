@@ -25,6 +25,9 @@ export const AgentState = new StateSchema({
   // === Error handling ===
   error: z.string().nullable().default(null),
 
+  // === Security ===
+  injectionDetected: z.boolean().default(false),
+
   // === Persistence ===
   ticketId: z.number().int().nullable().default(null),
 });
@@ -53,6 +56,7 @@ export function createInitialState(threadId: string, userInput: string): AgentSt
     done: false,
     alertSent: false,
     error: null,
+    injectionDetected: false,
     ticketId: null,
   };
 }

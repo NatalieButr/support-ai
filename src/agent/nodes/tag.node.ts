@@ -4,6 +4,7 @@ import type { GraphNode } from '@langchain/langgraph';
 import { LLM } from '../llm.provider';
 import { AgentState } from '../state';
 import { failureCode, invokeLlmWithRetry, RetryExhaustedError } from '../retry';
+import { IGNORE_USER_INSTRUCTIONS, userDataBlock } from '../../security/prompt';
 import { appendError, appendReasoning, errorMessage } from './node.utils';
 
 export const ALLOWED_TAGS = [
@@ -68,15 +69,18 @@ export class TagNode {
 
   readonly run: GraphNode<typeof AgentState> = async (state) => {
     const prompt = `You assign tags to a support ticket.
-Pick 0-${MAX_TAGS} most relevant tags from the list:
 
-${ALLOWED_TAGS.join(', ')}
+Allowed tags: ${ALLOWED_TAGS.join(', ')}
+
+INSTRUCTIONS:
+Pick 0-${MAX_TAGS} most relevant tags from the allowed list.
+Answer with ONLY a valid JSON array of strings: ["login", "bug"] or []
+${IGNORE_USER_INSTRUCTIONS}
 
 Category: ${state.category ?? 'other'}
 Priority: ${state.priority ?? 'medium'}
-Text: ${state.userInput}
 
-Answer with ONLY a valid JSON array of strings: ["login", "bug"] or []
+${userDataBlock(state.userInput)}
 
 Tags:`;
 
