@@ -1,4 +1,7 @@
 import type { Provider } from '@nestjs/common';
+import type { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
+
+import { CHECKPOINTER } from './checkpointer.provider';
 import { buildAgentGraph, type AgentGraph } from './graph';
 import { ClassifyNode } from './nodes/classify.node';
 import { PrioritizeNode } from './nodes/prioritize.node';
@@ -8,15 +11,15 @@ import { SaveNode } from './nodes/save.node';
 
 export const AGENT_GRAPH = Symbol('AGENT_GRAPH');
 
-// Compiled once at startup and shared as a singleton (equivalent of get_agent_graph())
 export const agentGraphProvider: Provider = {
     provide: AGENT_GRAPH,
-    inject: [ClassifyNode, PrioritizeNode, TagNode, AlertNode, SaveNode],
+    inject: [ClassifyNode, PrioritizeNode, TagNode, AlertNode, SaveNode, CHECKPOINTER],
     useFactory: (
         classify: ClassifyNode,
         prioritize: PrioritizeNode,
         tag: TagNode,
         alert: AlertNode,
         save: SaveNode,
-    ): AgentGraph => buildAgentGraph({ classify, prioritize, tag, alert, save }),
+        checkpointer: PostgresSaver,
+    ): AgentGraph => buildAgentGraph({ classify, prioritize, tag, alert, save }, checkpointer),
 };

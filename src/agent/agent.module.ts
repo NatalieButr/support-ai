@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { llmProvider } from './llm.provider';
+import { checkpointerProvider, CheckpointerLifecycle } from './checkpointer.provider';
 import { ClassifyNode } from './nodes/classify.node';
 import { PrioritizeNode } from './nodes/prioritize.node';
 import { TagNode } from './nodes/tag.node';
@@ -13,6 +14,8 @@ import { AgentService } from './agent.service';
   imports: [NotificationsModule],
   providers: [
     llmProvider,
+    checkpointerProvider,
+    CheckpointerLifecycle,
     ClassifyNode,
     PrioritizeNode,
     TagNode,

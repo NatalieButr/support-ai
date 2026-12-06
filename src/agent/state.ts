@@ -37,3 +37,22 @@ export type AgentStateUpdate = typeof AgentState.Update;
 export function needsAlert(state: AgentStateType): boolean {
   return state.priority === 'critical' && !state.alertSent;
 }
+
+/**
+ * Builds a full initial state for a new run.
+ * With a checkpointer, any omitted field would be inherited from the thread's last checkpoint.
+ */
+export function createInitialState(threadId: string, userInput: string): AgentStateUpdate {
+  return {
+    threadId,
+    userInput,
+    category: null,
+    priority: null,
+    tags: null,
+    reasoning: null,
+    done: false,
+    alertSent: false,
+    error: null,
+    ticketId: null,
+  };
+}
