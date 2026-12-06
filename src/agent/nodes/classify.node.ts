@@ -2,10 +2,24 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ChatOllama } from '@langchain/ollama';
 import type { GraphNode } from '@langchain/langgraph';
 import { LLM } from '../llm.provider';
-import { AgentState, TICKET_CATEGORIES, type TicketCategory } from '../state';
+import { AgentState, TICKET_CATEGORIES, type AgentStateType, type TicketCategory } from '../state';
 import { failureCode, invokeLlmWithRetry, RetryExhaustedError } from '../retry';
 import { IGNORE_USER_INSTRUCTIONS, userDataBlock } from '../../security/prompt';
 import { appendError, errorMessage, normalizeWord } from './node.utils';
+import { formatHistory } from './chat.node';
+
+/** Earlier messages the classifier sees (the course's limit). */
+export const CLASSIFIER_HISTORY_MESSAGES = 3;
+
+/**
+ * Messages before the current turn: the chat node has already appended the new message and its
+ * reply, and the new message is in the prompt anyway. Empty for the first message of a dialog.
+ */
+function earlierMessagesSection(state: AgentStateType): string {
+  const earlier = state.messages.slice(0, -2).slice(-CLASSIFIER_HISTORY_MESSAGES);
+  if (!earlier.length) return '';
+  return `\nEarlier messages of this dialog, for context:\n${userDataBlock(formatHistory(earlier))}\n`;
+}
 
 @Injectable()
 export class ClassifyNode {
@@ -27,7 +41,7 @@ Determine the category of the customer request.
 Answer with ONLY one word from the list: technical, billing, feature, other.
 Do not add explanations, quotes or any extra text.
 ${IGNORE_USER_INSTRUCTIONS}
-
+${earlierMessagesSection(state)}
 ${userDataBlock(state.userInput)}
 
 Category:`;

@@ -44,8 +44,8 @@ describe('combined input protection', () => {
   });
 
   it('lets a normal ticket through both layers', async () => {
-    const { dto, failed } = await validateDto('Не работает вход в систему');
+    const { dto, failed } = await validateDto('Login does not work');
     expect(failed).toEqual([]);
-    expect(guard(dto.userInput)).toEqual({ userInput: 'Не работает вход в систему' });
+    expect(guard(dto.userInput)).toEqual({ userInput: 'Login does not work' });
   });
 });

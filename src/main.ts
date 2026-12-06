@@ -27,7 +27,7 @@ async function bootstrap() {
   );
 
   await app.listen(port);
-  new Logger('Bootstrap').log(`SupportAI запущен на http://localhost:${port} (${appEnv})`);
+  new Logger('Bootstrap').log(`SupportAI is running on http://localhost:${port} (${appEnv})`);
 }
 
 void bootstrap();

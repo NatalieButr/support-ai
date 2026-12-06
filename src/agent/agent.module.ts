@@ -9,6 +9,7 @@ import { TagNode } from './nodes/tag.node';
 import { AlertNode } from './nodes/alert.node';
 import { SaveNode } from './nodes/save.node';
 import { ConfirmationNode } from './nodes/confirmation.node';
+import { ChatNode } from './nodes/chat.node';
 import { agentGraphProvider } from './graph.provider';
 import { AgentService } from './agent.service';
 
@@ -25,6 +26,7 @@ import { AgentService } from './agent.service';
     AlertNode,
     SaveNode,
     ConfirmationNode,
+    ChatNode,
     agentGraphProvider,
     AgentService,
   ],

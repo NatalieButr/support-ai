@@ -1,4 +1,4 @@
-import { StateSchema } from '@langchain/langgraph';
+import { ReducedValue, StateSchema } from '@langchain/langgraph';
 import { z } from 'zod';
 
 export const TICKET_CATEGORIES = ['technical', 'billing', 'feature', 'other'] as const;
@@ -7,10 +7,38 @@ export const TICKET_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number];
 export type TicketPriorityValue = (typeof TICKET_PRIORITIES)[number];
 
+/** Max messages kept in the state (and in each checkpoint); older ones are dropped. */
+export const MAX_MESSAGES = 50;
+
+export const ChatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+/**
+ * Appends new messages to the history (the course's operator.add) and keeps the last MAX_MESSAGES.
+ * Without the cap every checkpoint stores an ever-growing copy of the whole dialog.
+ */
+export function appendMessages(history: ChatMessage[], added: ChatMessage[]): ChatMessage[] {
+  return [...history, ...added].slice(-MAX_MESSAGES);
+}
+
 export const AgentState = new StateSchema({
   // === Input ===
   threadId: z.string().min(1),
   userInput: z.string().min(1),
+
+  // === Dialog history (kept by the checkpointer across requests and restarts) ===
+  // Nodes return only the new messages; the reducer appends them to the stored ones
+  messages: new ReducedValue(
+    z.array(ChatMessageSchema).default(() => []),
+    {
+      inputSchema: z.array(ChatMessageSchema),
+      reducer: appendMessages,
+    },
+  ),
+  lastResponse: z.string().nullable().default(null), // the assistant's latest reply, for the API
 
   // === Processing results ===
   category: z.enum(TICKET_CATEGORIES).nullable().default(null),
@@ -19,7 +47,8 @@ export const AgentState = new StateSchema({
   reasoning: z.string().nullable().default(null),
 
   // === Flow control ===
-  done: z.boolean().default(false),
+  done: z.boolean().default(false), // the agent finished the ticket (saver)
+  dialogClosed: z.boolean().default(false), // the customer said goodbye (chat node)
   alertSent: z.boolean().default(false),
 
   // === Human-in-the-loop ===
@@ -62,9 +91,15 @@ export function needsConfirmation(state: AgentStateType): boolean {
   );
 }
 
+/** The customer's latest message in the history. */
+export function lastUserMessage(state: Pick<AgentStateType, 'messages'>): string | null {
+  return state.messages.findLast((m) => m.role === 'user')?.content ?? null;
+}
+
 /**
  * Builds a full initial state for a new run.
  * With a checkpointer, any omitted field would be inherited from the thread's last checkpoint.
+ * messages is left out on purpose: the dialog history of the thread carries over.
  */
 export function createInitialState(threadId: string, userInput: string): AgentStateUpdate {
   return {
@@ -74,7 +109,9 @@ export function createInitialState(threadId: string, userInput: string): AgentSt
     priority: null,
     tags: null,
     reasoning: null,
+    lastResponse: null,
     done: false,
+    dialogClosed: false,
     alertSent: false,
     requiresApproval: false,
     confirmed: null,

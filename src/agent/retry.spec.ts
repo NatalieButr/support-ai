@@ -19,7 +19,7 @@ import { createInitialState, type AgentStateType, type AgentStateUpdate } from '
 
 type Invoke = (prompt: string, options?: { signal?: AbortSignal }) => Promise<{ text: string }>;
 
-const state = createInitialState('test_retry', 'Не могу войти в аккаунт') as AgentStateType;
+const state = createInitialState('test_retry', 'I cannot log in to my account') as AgentStateType;
 
 const llmWith = (invoke: Invoke) => ({ invoke }) as unknown as ChatOllama;
 

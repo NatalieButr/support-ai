@@ -14,8 +14,8 @@ function createFakeLlm() {
   return { invoke, llm: { invoke } as unknown as ChatOllama };
 }
 
-const makeState = (userInput: string) =>
-  createInitialState('test_thread', userInput) as AgentStateType;
+const makeState = (userInput: string, messages: AgentStateType['messages'] = []) =>
+  ({ ...createInitialState('test_thread', userInput), messages }) as AgentStateType;
 
 const llmReply = (text: string) => ({ text });
 
@@ -44,7 +44,7 @@ describe('ClassifyNode retry behaviour', () => {
       .mockRejectedValueOnce(new Error('Timeout'))
       .mockResolvedValue(llmReply('technical'));
 
-    const result = await runNode(new ClassifyNode(llm), makeState('Не могу войти в аккаунт'));
+    const result = await runNode(new ClassifyNode(llm), makeState('I cannot log in to my account'));
 
     expect(result.category).toBe('technical');
     expect(result.error ?? null).toBeNull();
@@ -55,7 +55,7 @@ describe('ClassifyNode retry behaviour', () => {
     const { invoke, llm } = createFakeLlm();
     invoke.mockRejectedValue(new Error('Permanent error'));
 
-    const result = await runNode(new ClassifyNode(llm), makeState('Тестовый запрос'));
+    const result = await runNode(new ClassifyNode(llm), makeState('Test request'));
 
     expect(result.category).toBe('other');
     expect(result.error).toContain('classification_failed: retry_exhausted');
@@ -69,7 +69,7 @@ describe('ClassifyNode retry behaviour', () => {
     const { invoke, llm } = createFakeLlm();
     invoke.mockResolvedValue(llmReply('Billing.'));
 
-    const result = await runNode(new ClassifyNode(llm), makeState('Списали деньги дважды'));
+    const result = await runNode(new ClassifyNode(llm), makeState('I was charged twice'));
 
     // normalizeWord strips case and punctuation
     expect(result.category).toBe('billing');
@@ -80,7 +80,7 @@ describe('ClassifyNode retry behaviour', () => {
     const { invoke, llm } = createFakeLlm();
     invoke.mockResolvedValue(llmReply('technical'));
 
-    const result = await runNode(new ClassifyNode(llm), makeState('Не могу войти в аккаунт'));
+    const result = await runNode(new ClassifyNode(llm), makeState('I cannot log in to my account'));
 
     // No threadId/userInput/error: LangGraph merges the delta into the state
     expect(Object.keys(result).sort()).toEqual(['category', 'reasoning']);
@@ -90,7 +90,7 @@ describe('ClassifyNode retry behaviour', () => {
     const { invoke, llm } = createFakeLlm();
     invoke.mockRejectedValueOnce(new Error('Network error')).mockResolvedValue(llmReply('feature'));
 
-    await runNode(new ClassifyNode(llm), makeState('Добавьте тёмную тему'));
+    await runNode(new ClassifyNode(llm), makeState('Please add a dark theme'));
 
     // Each attempt gets its own abort signal (a fresh timeout)
     const [first, second] = invoke.mock.calls.map(([, options]) => options?.signal);
@@ -103,9 +103,50 @@ describe('ClassifyNode retry behaviour', () => {
     const { invoke, llm } = createFakeLlm();
     invoke.mockResolvedValue(llmReply('I think this is about payments'));
 
-    const result = await runNode(new ClassifyNode(llm), makeState('Вопрос'));
+    const result = await runNode(new ClassifyNode(llm), makeState('A question'));
 
     expect(result.category).toBe('other');
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ClassifyNode dialog context', () => {
+  beforeAll(() => Logger.overrideLogger(false));
+
+  const turn = (user: string, reply: string) => [
+    { role: 'user' as const, content: user },
+    { role: 'assistant' as const, content: reply },
+  ];
+
+  it('adds no history block for the first message of a dialog', async () => {
+    const { invoke, llm } = createFakeLlm();
+    invoke.mockResolvedValue(llmReply('technical'));
+
+    // The chat node has already appended the current turn
+    await runNode(
+      new ClassifyNode(llm),
+      makeState('I cannot log in', turn('I cannot log in', 'ok')),
+    );
+
+    expect(invoke.mock.calls[0][0]).not.toContain('Earlier messages');
+  });
+
+  it('shows up to 3 earlier messages, inside user_data, without the current turn', async () => {
+    const { invoke, llm } = createFakeLlm();
+    invoke.mockResolvedValue(llmReply('billing'));
+    const messages = [
+      ...turn('First question', 'First answer'),
+      ...turn('I want to delete my account', 'Confirmation needed'),
+      ...turn('Then give me a refund', 'Noted'),
+    ];
+
+    await runNode(new ClassifyNode(llm), makeState('Then give me a refund', messages));
+
+    const prompt = invoke.mock.calls[0][0];
+    expect(prompt).toContain(
+      '<user_data>\nSupport: First answer\nCustomer: I want to delete my account\nSupport: Confirmation needed\n</user_data>',
+    );
+    expect(prompt).not.toContain('First question');
+    expect(prompt).not.toContain('Noted');
   });
 });

@@ -9,6 +9,16 @@ export class AwaitingConfirmationDto {
   tags!: string[];
   /** What to ask the human; answer with POST /tickets/confirm { threadId, decision }. */
   confirmation!: ConfirmationRequest;
+  lastResponse!: string | null;
+  messagesCount!: number;
+}
+
+/** POST /tickets answer (200) when the message only closed the dialog: no ticket was created. */
+export class DialogClosedDto {
+  readonly status = 'dialog_closed' as const;
+  threadId!: string;
+  lastResponse!: string | null;
+  messagesCount!: number;
 }
 
 /** POST /tickets/confirm answer. */

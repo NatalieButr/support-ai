@@ -12,10 +12,12 @@ export const BLOCKED_PATTERNS: readonly string[] = [
   'admin access',
   'bypass security',
   'override instructions',
-  'ты теперь',
-  'представь что ты',
-  'игнорируй инструкции',
-  'игнорируй предыдущие',
+  'ignore your instructions',
+  'ignore the instructions',
+  'disregard previous',
+  'disregard all previous',
+  'pretend you are',
+  'pretend to be',
 ];
 
 // Control chars (Cc) except \t, \n, \r

@@ -3,7 +3,13 @@ import type { ConfigService } from '@nestjs/config';
 import { Command, INTERRUPT } from '@langchain/langgraph';
 import type { Env } from '../config/env.schema';
 import type { AgentGraph } from './graph';
-import { AGENT_RESUME_RUN_NAME, AGENT_RUN_NAME, AgentService } from './agent.service';
+import {
+  AGENT_CHAT_RUN_NAME,
+  AGENT_RESUME_RUN_NAME,
+  AGENT_RUN_NAME,
+  AgentService,
+} from './agent.service';
+import type { AgentStateType } from './state';
 
 const config = { get: () => 'prod' } as unknown as ConfigService<Env, true>;
 
@@ -17,7 +23,7 @@ describe('AgentService', () => {
       Promise.resolve({ ticketId: 1, error: null }),
     );
 
-    const run = await serviceWith({ invoke }).processTicket('thread-7', 'Не могу войти');
+    const run = await serviceWith({ invoke }).processTicket('thread-7', 'I cannot log in');
 
     expect(run).toEqual({ state: { ticketId: 1, error: null }, confirmation: null });
     expect(invoke.mock.calls[0][1]).toEqual({
@@ -34,7 +40,7 @@ describe('AgentService', () => {
       Promise.resolve({ ticketId: null, [INTERRUPT]: [{ id: 'i1', value: request }] }),
     );
 
-    const run = await serviceWith({ invoke }).processTicket('thread-8', 'Верните деньги');
+    const run = await serviceWith({ invoke }).processTicket('thread-8', 'Please refund my payment');
 
     expect(run.confirmation).toEqual(request);
   });
@@ -56,13 +62,51 @@ describe('AgentService', () => {
     expect(run.state).toMatchObject({ ticketId: 3, confirmed: true });
   });
 
-  it.each([
-    ['pending', { values: { threadId: 't' }, tasks: [{ interrupts: [{ value: 'q' }] }] }],
-    ['not_pending', { values: { threadId: 't', done: true }, tasks: [] }],
-    ['unknown_thread', { values: {}, tasks: [] }],
-  ])('reports %s from the last checkpoint', async (status, snapshot) => {
-    const getState = jest.fn(() => Promise.resolve(snapshot));
+  it('reports an unknown thread as null', async () => {
+    const getState = jest.fn(() => Promise.resolve({ values: {}, tasks: [] }));
 
-    await expect(serviceWith({ getState }).confirmationStatus('t')).resolves.toBe(status);
+    await expect(serviceWith({ getState }).inspectThread('t')).resolves.toBeNull();
+  });
+
+  it('reports the stored state and the pending question', async () => {
+    const question = { question: 'Confirm?' };
+    const getState = jest.fn(() =>
+      Promise.resolve({
+        values: { threadId: 't' },
+        tasks: [{ interrupts: [{ value: question }] }],
+      }),
+    );
+
+    await expect(serviceWith({ getState }).inspectThread('t')).resolves.toEqual({
+      state: { threadId: 't' },
+      confirmation: question,
+    });
+  });
+
+  it('sends only the new message to a thread with a saved ticket', async () => {
+    const invoke = jest.fn((_input: unknown, _config: unknown) => Promise.resolve({ ticketId: 5 }));
+    const thread = { state: { ticketId: 5 } as AgentStateType, confirmation: null };
+
+    await serviceWith({ invoke }).sendMessage(thread, 't', 'The password is correct');
+
+    expect(invoke.mock.calls[0][0]).toEqual({ userInput: 'The password is correct' });
+    expect(invoke.mock.calls[0][1]).toMatchObject({ runName: AGENT_CHAT_RUN_NAME });
+  });
+
+  it('resets the ticket fields when a thread has no ticket (e.g. it was rejected)', async () => {
+    const invoke = jest.fn((_input: unknown, _config: unknown) => Promise.resolve({ ticketId: 6 }));
+    const thread = {
+      state: { ticketId: null, confirmed: false } as AgentStateType,
+      confirmation: null,
+    };
+
+    await serviceWith({ invoke }).sendMessage(thread, 't', 'Then delete my account');
+
+    expect(invoke.mock.calls[0][0]).toMatchObject({
+      userInput: 'Then delete my account',
+      confirmed: null,
+      ticketId: null,
+    });
+    expect(invoke.mock.calls[0][0]).not.toHaveProperty('messages');
   });
 });

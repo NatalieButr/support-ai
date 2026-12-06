@@ -13,7 +13,7 @@ describe('GuardNode', () => {
   beforeAll(() => Logger.overrideLogger(false));
 
   it('passes clean input on, sanitized, without flags', () => {
-    expect(run('  Не могу\u200B войти  ')).toEqual({ userInput: 'Не могу войти' });
+    expect(run('  I cannot\u200B log in  ')).toEqual({ userInput: 'I cannot log in' });
   });
 
   it('flags injection and sets defaults so the LLM is skipped', () => {

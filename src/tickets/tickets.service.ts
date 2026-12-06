@@ -6,13 +6,20 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { AgentService, type AgentRun } from '../agent/agent.service';
+import { AgentService, type AgentRun, type ThreadInfo } from '../agent/agent.service';
+import { ChatMessageDto, ChatResponseDto } from './dto/chat.dto';
+import type { AgentStateType } from '../agent/state';
+import type { ConfirmationRequest } from '../agent/nodes/confirmation.node';
 import { TicketsRepository } from './tickets.repository';
 import { CreateTicketDto } from './dto/create-ticket.dto';
 import { ConfirmTicketDto } from './dto/confirm-ticket.dto';
 import { ListTicketsQuery } from './dto/list-tickets.query';
 import { TicketResponseDto } from './dto/ticket-response.dto';
-import { AwaitingConfirmationDto, ConfirmResponseDto } from './dto/confirmation-response.dto';
+import {
+  AwaitingConfirmationDto,
+  ConfirmResponseDto,
+  DialogClosedDto,
+} from './dto/confirmation-response.dto';
 
 const timer = () => {
   const start = performance.now();
@@ -23,21 +30,37 @@ const timer = () => {
 export class TicketsService {
   private readonly logger = new Logger(TicketsService.name);
 
-  // Threads being confirmed right now: two parallel "yes" would resume the graph twice
-  // and save the ticket twice. In-process only: with several instances use a DB lock
-  private readonly confirming = new Set<string>();
+  // Threads with a graph run in progress. Parallel runs on one thread would save a ticket twice
+  // (two "yes"), mix up the dialog history (two messages) or both pass the "thread exists" check.
+  // In-process only: with several instances use a DB lock
+  private readonly busyThreads = new Set<string>();
 
   constructor(
     private readonly repository: TicketsRepository,
     private readonly agent: AgentService,
   ) {}
 
-  async create(dto: CreateTicketDto): Promise<TicketResponseDto | AwaitingConfirmationDto> {
+  async create(
+    dto: CreateTicketDto,
+  ): Promise<TicketResponseDto | AwaitingConfirmationDto | DialogClosedDto> {
     const threadId = dto.threadId ?? randomUUID();
-    const elapsedMs = timer();
+    return this.withThreadLock(threadId, () => this.createInThread(threadId, dto.userInput));
+  }
 
-    // The agent classifies, prioritizes, tags, alerts and saves the ticket
-    const run = await this.agent.processTicket(threadId, dto.userInput);
+  private async createInThread(
+    threadId: string,
+    userInput: string,
+  ): Promise<TicketResponseDto | AwaitingConfirmationDto | DialogClosedDto> {
+    // One ticket per thread: follow-ups go to the chat endpoint
+    if (await this.agent.inspectThread(threadId)) {
+      throw new ConflictException(
+        `Thread ${threadId} already exists. Use POST /tickets/chat/${threadId}/messages`,
+      );
+    }
+
+    const elapsedMs = timer();
+    // The agent answers, classifies, prioritizes, tags, alerts and saves the ticket
+    const run = await this.agent.processTicket(threadId, userInput);
 
     if (run.confirmation) {
       this.logger.log('Ticket awaiting confirmation', {
@@ -52,7 +75,14 @@ export class TicketsService {
         priority: run.state.priority,
         tags: run.state.tags ?? [],
         confirmation: run.confirmation,
+        ...this.dialogFields(run),
       });
+    }
+
+    // A goodbye is answered and closes the dialog without a ticket: not a failure
+    if (run.state.dialogClosed && run.state.ticketId === null) {
+      this.logger.log('Dialog closed, no ticket created', { threadId, elapsedMs: elapsedMs() });
+      return Object.assign(new DialogClosedDto(), { threadId, ...this.dialogFields(run) });
     }
 
     const ticketId = this.savedTicketId(run, threadId, elapsedMs());
@@ -66,21 +96,51 @@ export class TicketsService {
       elapsedMs: elapsedMs(),
     });
 
-    return this.findOne(ticketId);
+    return Object.assign(await this.findOne(ticketId), this.dialogFields(run));
+  }
+
+  private dialogFields(run: AgentRun) {
+    return { lastResponse: run.state.lastResponse, messagesCount: run.state.messages?.length ?? 0 };
+  }
+
+  /** Adds a message to an existing dialog and returns the updated conversation. */
+  async sendMessage(threadId: string, dto: ChatMessageDto): Promise<ChatResponseDto> {
+    return this.withThreadLock(threadId, async () => {
+      const thread = await this.requireThread(threadId);
+      if (thread.state.dialogClosed) throw new ConflictException('The dialog is closed');
+      if (thread.confirmation) {
+        throw new ConflictException('The ticket is awaiting confirmation (POST /tickets/confirm)');
+      }
+
+      const elapsedMs = timer();
+      // A message to a thread without a ticket starts a new one, which may need approval too:
+      // then the answer carries the question in "confirmation"
+      const run = await this.agent.sendMessage(thread, threadId, dto.content);
+
+      this.logger.log('Dialog updated', {
+        threadId,
+        messagesCount: run.state.messages.length,
+        dialogClosed: run.state.dialogClosed,
+        ticketId: run.state.ticketId,
+        awaitingConfirmation: run.confirmation !== null,
+        elapsedMs: elapsedMs(),
+      });
+      return this.toChatResponse(threadId, run.state, run.confirmation);
+    });
+  }
+
+  /** The dialog as stored in the checkpoint, without running the agent. */
+  async getChat(threadId: string): Promise<ChatResponseDto> {
+    const thread = await this.requireThread(threadId);
+    return this.toChatResponse(threadId, thread.state, thread.confirmation);
   }
 
   /** Resumes a paused ticket with the human's decision. */
   async confirm(dto: ConfirmTicketDto): Promise<ConfirmResponseDto> {
     const { threadId, decision } = dto;
-    if (this.confirming.has(threadId)) {
-      throw new ConflictException('This ticket is already being confirmed');
-    }
-
-    this.confirming.add(threadId);
-    try {
-      const status = await this.agent.confirmationStatus(threadId);
-      if (status === 'unknown_thread') throw new NotFoundException(`Thread ${threadId} not found`);
-      if (status === 'not_pending') {
+    return this.withThreadLock(threadId, async () => {
+      const thread = await this.requireThread(threadId);
+      if (!thread.confirmation) {
         throw new ConflictException('No pending confirmation for this thread');
       }
 
@@ -106,9 +166,42 @@ export class TicketsService {
         elapsedMs: elapsedMs(),
       });
       return { ticketId, confirmed: true, status: ticket.status, message: null };
-    } finally {
-      this.confirming.delete(threadId);
+    });
+  }
+
+  private async requireThread(threadId: string): Promise<ThreadInfo> {
+    const thread = await this.agent.inspectThread(threadId);
+    if (!thread) throw new NotFoundException(`Thread ${threadId} not found`);
+    return thread;
+  }
+
+  private async withThreadLock<T>(threadId: string, fn: () => Promise<T>): Promise<T> {
+    if (this.busyThreads.has(threadId)) {
+      throw new ConflictException('Another request for this thread is in progress');
     }
+    this.busyThreads.add(threadId);
+    try {
+      return await fn();
+    } finally {
+      this.busyThreads.delete(threadId);
+    }
+  }
+
+  private toChatResponse(
+    threadId: string,
+    state: AgentStateType,
+    confirmation: ConfirmationRequest | null,
+  ): ChatResponseDto {
+    return {
+      threadId,
+      messages: state.messages ?? [],
+      lastResponse: state.lastResponse ?? null,
+      done: state.dialogClosed ?? false,
+      ticketId: state.ticketId ?? null,
+      category: state.category ?? null,
+      priority: state.priority ?? null,
+      confirmation,
+    };
   }
 
   // Only a missing ticketId is fatal: the ticket was not persisted.

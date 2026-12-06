@@ -3,7 +3,7 @@ import { IGNORE_USER_INSTRUCTIONS, userDataBlock } from './prompt';
 
 describe('userDataBlock', () => {
   it('wraps text in user_data tags', () => {
-    expect(userDataBlock('Не работает вход')).toBe('<user_data>\nНе работает вход\n</user_data>');
+    expect(userDataBlock('Login is broken')).toBe('<user_data>\nLogin is broken\n</user_data>');
   });
 
   it.each([

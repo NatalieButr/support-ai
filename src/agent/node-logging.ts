@@ -16,6 +16,7 @@ const RESULT_FIELDS = [
   'alertSent',
   'requiresApproval',
   'confirmed',
+  'dialogClosed',
   'ticketId',
   'error',
 ] as const;

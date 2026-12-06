@@ -24,7 +24,7 @@ const captureLogger: LoggerService = {
 
 const state = (overrides: Partial<AgentStateType> = {}) =>
   ({
-    ...createInitialState('thread-42', 'Секретный текст клиента'),
+    ...createInitialState('thread-42', 'Secret customer text'),
     ...overrides,
   }) as AgentStateType;
 
@@ -65,12 +65,12 @@ describe('withNodeLogging', () => {
 
   it('never logs customer text (userInput, reasoning)', async () => {
     const node = withNodeLogging('guard', () =>
-      Promise.resolve({ userInput: 'Секретный текст клиента', reasoning: 'Секретный текст' }),
+      Promise.resolve({ userInput: 'Secret customer text', reasoning: 'Secret text' }),
     );
 
     await run(node, state());
 
-    expect(JSON.stringify(entries)).not.toContain('Секретный');
+    expect(JSON.stringify(entries)).not.toContain('Secret');
   });
 
   it('logs a warning when the node adds an error (fallback used)', async () => {

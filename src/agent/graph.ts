@@ -8,8 +8,10 @@ import type { TagNode } from './nodes/tag.node';
 import type { AlertNode } from './nodes/alert.node';
 import type { SaveNode } from './nodes/save.node';
 import type { ConfirmationNode } from './nodes/confirmation.node';
+import type { ChatNode } from './nodes/chat.node';
 
 export interface AgentNodes {
+  chat: ChatNode;
   guard: GuardNode;
   classify: ClassifyNode;
   prioritize: PrioritizeNode;
@@ -17,6 +19,16 @@ export interface AgentNodes {
   alert: AlertNode;
   save: SaveNode;
   confirmation: ConfirmationNode;
+}
+
+/**
+ * After the chat reply: a goodbye closes the dialog; a follow-up to a saved ticket stops here
+ * (re-running the pipeline would save a duplicate); a new ticket goes through the pipeline.
+ */
+export function routeAfterChat(state: AgentStateType): 'closed' | 'dialog_end' | 'guard' {
+  if (state.dialogClosed) return 'closed';
+  if (state.ticketId !== null) return 'dialog_end';
+  return 'guard';
 }
 
 /**
@@ -40,11 +52,18 @@ export function routeAfterConfirmation(state: AgentStateType): 'saver' | 'reject
 /** End of a rejected ticket: nothing is saved, the run is marked done. */
 const rejectedNode = () => ({ done: true });
 
+// Ends of a chat-only run: the reply is already in the state (dialogClosed set by the chat node)
+const dialogEndNode = () => ({});
+const closedNode = () => ({});
+
 /** Builds and compiles the agent graph. */
 export function buildAgentGraph(nodes: AgentNodes, checkpointer?: BaseCheckpointSaver) {
   // Method chaining is required: it lets TypeScript track node names
   return (
     new StateGraph(AgentState)
+      .addNode('chat', withNodeLogging('chat', nodes.chat.run))
+      .addNode('dialog_end', withNodeLogging('dialog_end', dialogEndNode))
+      .addNode('closed', withNodeLogging('closed', closedNode))
       .addNode('guard', withNodeLogging('guard', nodes.guard.run))
       .addNode('classifier', withNodeLogging('classifier', nodes.classify.run))
       .addNode('prioritizer', withNodeLogging('prioritizer', nodes.prioritize.run))
@@ -54,8 +73,13 @@ export function buildAgentGraph(nodes: AgentNodes, checkpointer?: BaseCheckpoint
       .addNode('confirmation', withNodeLogging('confirmation', nodes.confirmation.run))
       .addNode('rejected', withNodeLogging('rejected', rejectedNode))
 
-      // Security screening first: injection skips the LLM entirely
-      .addEdge(START, 'guard')
+      // Every message is answered first and added to the history
+      .addEdge(START, 'chat')
+      .addConditionalEdges('chat', routeAfterChat, ['closed', 'dialog_end', 'guard'])
+      .addEdge('dialog_end', END)
+      .addEdge('closed', END)
+
+      // New ticket: security screening first, injection skips the LLM nodes
       .addConditionalEdges('guard', routeAfterGuard, ['classifier', 'saver'])
 
       // Linear flow

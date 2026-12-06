@@ -12,9 +12,9 @@ async function check(userInput: unknown) {
 
 describe('CreateTicketDto.userInput', () => {
   it('sanitizes the text', async () => {
-    const { dto, failed } = await check('  Не могу\u200B войти\u0000  ');
+    const { dto, failed } = await check('  I cannot\u200B log in\u0000  ');
     expect(failed).toEqual([]);
-    expect(dto.userInput).toBe('Не могу войти');
+    expect(dto.userInput).toBe('I cannot log in');
   });
 
   it('rejects empty input', async () => {

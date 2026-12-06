@@ -10,6 +10,7 @@ import type { ConfirmationDecision, ConfirmationRequest } from './nodes/confirma
 /** Name of the root trace in LangSmith (instead of the generic "LangGraph"). */
 export const AGENT_RUN_NAME = 'process-ticket';
 export const AGENT_RESUME_RUN_NAME = 'confirm-ticket';
+export const AGENT_CHAT_RUN_NAME = 'chat-message';
 
 /** Outcome of a graph run: finished, or paused at the confirmation node. */
 export interface AgentRun {
@@ -18,8 +19,11 @@ export interface AgentRun {
   confirmation: ConfirmationRequest | null;
 }
 
-/** Whether a thread can be resumed: unknown, finished, or waiting for a decision. */
-export type ConfirmationStatus = 'unknown_thread' | 'not_pending' | 'pending';
+/** A thread's last checkpoint: its state and the pending question, if it waits for a human. */
+export interface ThreadInfo {
+  state: AgentStateType;
+  confirmation: ConfirmationRequest | null;
+}
 
 @Injectable()
 export class AgentService {
@@ -41,12 +45,31 @@ export class AgentService {
     return this.toRun(threadId, result);
   }
 
-  /** Checks the thread's last checkpoint for a pending interrupt. */
-  async confirmationStatus(threadId: string): Promise<ConfirmationStatus> {
+  /** Reads the thread's last checkpoint; null when the thread was never started. */
+  async inspectThread(threadId: string): Promise<ThreadInfo | null> {
     const snapshot = await this.graph.getState({ configurable: { thread_id: threadId } });
-    if (snapshot.tasks.some((task) => task.interrupts.length > 0)) return 'pending';
     // No checkpoint at all: getState returns empty values
-    return Object.keys(snapshot.values ?? {}).length ? 'not_pending' : 'unknown_thread';
+    if (!Object.keys(snapshot.values ?? {}).length) return null;
+    return {
+      state: snapshot.values as AgentStateType,
+      confirmation:
+        (snapshot.tasks.flatMap((task) => task.interrupts)[0]?.value as ConfirmationRequest) ??
+        null,
+    };
+  }
+
+  /**
+   * Adds a message to an existing dialog. The history comes from the checkpoint; the chat node
+   * appends the new turn. A saved ticket only gets a reply; a thread without a ticket (rejected
+   * earlier) starts a fresh pipeline, so stale results like confirmed=false cannot leak into it.
+   */
+  async sendMessage(thread: ThreadInfo, threadId: string, content: string): Promise<AgentRun> {
+    const input =
+      thread.state.ticketId === null
+        ? createInitialState(threadId, content)
+        : { userInput: content };
+    const result = await this.graph.invoke(input, this.runConfig(threadId, AGENT_CHAT_RUN_NAME));
+    return this.toRun(threadId, result);
   }
 
   /** Continues a paused run with the human's decision (resumes the confirmation node). */

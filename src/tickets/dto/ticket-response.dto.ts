@@ -10,6 +10,9 @@ export class TicketResponseDto {
   status!: string;
   createdAt!: Date;
   updatedAt!: Date;
+  /** Only in the POST /tickets answer: the assistant's reply and the dialog length. */
+  lastResponse?: string | null;
+  messagesCount?: number;
 
   // Map a database entity to the public API shape
   static fromEntity(ticket: Ticket): TicketResponseDto {

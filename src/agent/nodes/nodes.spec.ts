@@ -15,6 +15,9 @@ type Update = Partial<AgentStateType>;
 const baseState: AgentStateType = {
   threadId: 'thread-1',
   userInput: 'Cannot log in',
+  messages: [],
+  lastResponse: null,
+  dialogClosed: false,
   category: null,
   priority: null,
   tags: null,
@@ -89,14 +92,15 @@ describe('PrioritizeNode', () => {
     expect(update).toMatchObject({ priority: 'low', requiresApproval: false });
   });
 
-  it.each(['Прошу удалить мой аккаунт', 'Please REFUND my last payment', 'Хочу изменить пароль'])(
-    'requires approval and raises low/medium to high: %s',
-    async (userInput) => {
-      const update = await run(new PrioritizeNode(fakeLlm('medium')), { userInput });
-      expect(update).toMatchObject({ priority: 'high', requiresApproval: true });
-      expect(update.reasoning).toBe('Priority: medium | Requires approval');
-    },
-  );
+  it.each([
+    'Please delete my account',
+    'Please REFUND my last payment',
+    'I want to change my password',
+  ])('requires approval and raises low/medium to high: %s', async (userInput) => {
+    const update = await run(new PrioritizeNode(fakeLlm('medium')), { userInput });
+    expect(update).toMatchObject({ priority: 'high', requiresApproval: true });
+    expect(update.reasoning).toBe('Priority: medium | Requires approval');
+  });
 
   it('keeps critical as is and still requires approval', async () => {
     const update = await run(new PrioritizeNode(fakeLlm('critical')), {
@@ -107,7 +111,7 @@ describe('PrioritizeNode', () => {
 
   it('still requires approval when the LLM call fails', async () => {
     const update = await run(new PrioritizeNode(fakeLlm(httpError404())), {
-      userInput: 'Удалить аккаунт',
+      userInput: 'Delete my account',
     });
     expect(update).toMatchObject({ priority: 'high', requiresApproval: true });
     expect(update.error).toBe('prioritization_failed: llm_http_404');
