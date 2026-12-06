@@ -1,8 +1,9 @@
-// Checkpoint tests: persistence, crash recovery and thread isolation
-// Run: npm run checkpoints:test
+// Checkpoint tests: dialog recovery after a restart, persistence, crash recovery, thread isolation
+// Run: npm run checkpoints:test (needs Postgres and Ollama; writes test tickets to the DB)
 import 'dotenv/config';
 import { awaitAllCallbacks } from '@langchain/core/callbacks/promises';
 import { NestFactory } from '@nestjs/core';
+import type { INestApplicationContext } from '@nestjs/common';
 import type { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres';
 import { AppModule } from '../src/app.module';
 import { AGENT_GRAPH } from '../src/agent/graph.provider';
@@ -24,6 +25,60 @@ async function countCheckpoints(saver: PostgresSaver, threadId: string): Promise
   let count = 0;
   for await (const _checkpoint of saver.list(threadConfig(threadId))) count++;
   return count;
+}
+
+const createContext = () =>
+  NestFactory.createApplicationContext(AppModule, { logger: ['warn', 'error'] });
+
+const contextOf = (app: INestApplicationContext): Ctx => ({
+  graph: app.get<AgentGraph>(AGENT_GRAPH),
+  saver: app.get<PostgresSaver>(CHECKPOINTER),
+});
+
+/** A dialog survives a restart: the history is read back from Postgres by a new app instance. */
+async function testDialogRecovery(): Promise<boolean> {
+  const threadId = uniqueThreadId('dialog');
+  const config = threadConfig(threadId);
+
+  console.log('📌 Run 1: start the dialog');
+  const app1 = await createContext();
+  try {
+    const first = await contextOf(app1).graph.invoke(
+      createInitialState(threadId, 'Hi, login does not work'),
+      config,
+    );
+    console.log(`✅ Reply: ${first.lastResponse?.slice(0, 60) ?? 'none'}...`);
+    console.log(`✅ Messages in history: ${first.messages.length}, ticketId=${first.ticketId}`);
+  } finally {
+    await app1.close(); // closes the checkpointer pool: nothing is left in memory
+  }
+
+  console.log('🔄 Restart: new app instance');
+  const app2 = await createContext();
+  try {
+    const { graph } = contextOf(app2);
+    const snapshot = await graph.getState(config);
+    const restored = snapshot.values.messages?.length ?? 0;
+    if (!restored) {
+      console.log('❌ History not found in the checkpointer');
+      return false;
+    }
+    console.log(`✅ History restored: ${restored} messages`);
+
+    console.log('📌 Run 2: continue the dialog');
+    // Only the new message: the rest of the state comes from the checkpoint
+    const second = await graph.invoke({ userInput: 'I get error 401' }, config);
+    console.log(`✅ Reply: ${second.lastResponse?.slice(0, 60) ?? 'none'}...`);
+    console.log(`✅ Messages in history: ${second.messages.length}, ticketId=${second.ticketId}`);
+
+    return (
+      second.messages.length === restored + 2 &&
+      second.messages[0].content === 'Hi, login does not work' &&
+      second.ticketId === snapshot.values.ticketId
+    );
+  } finally {
+    await app2.close();
+  }
 }
 
 async function testPersistence({ graph, saver }: Ctx): Promise<boolean> {
@@ -124,21 +179,30 @@ async function testIsolation({ graph, saver }: Ctx): Promise<boolean> {
 }
 
 async function main(): Promise<number> {
-  const app = await NestFactory.createApplicationContext(AppModule, { logger: ['warn', 'error'] });
-  const ctx: Ctx = {
-    graph: app.get<AgentGraph>(AGENT_GRAPH),
-    saver: app.get<PostgresSaver>(CHECKPOINTER),
-  };
+  let allPassed = true;
 
+  // Creates and closes its own app instances
+  console.log(
+    `🔍 Testing checkpoints...\n\n📌 Test 1: Dialog recovery after a restart\n${'-'.repeat(50)}`,
+  );
+  try {
+    const passed = await testDialogRecovery();
+    console.log(passed ? '🎉 Passed' : '❌ Failed');
+    allPassed &&= passed;
+  } catch (err) {
+    console.error('❌ Test crashed:', err);
+    allPassed = false;
+  }
+
+  const app = await createContext();
+  const ctx = contextOf(app);
   const tests: [string, (c: Ctx) => Promise<boolean>][] = [
-    ['Test 1: Persistence and restore', testPersistence],
-    ['Test 2: Crash recovery (resume before saver)', testCrashRecovery],
-    ['Test 3: Thread isolation', testIsolation],
+    ['Test 2: Persistence and restore', testPersistence],
+    ['Test 3: Crash recovery (resume before saver)', testCrashRecovery],
+    ['Test 4: Thread isolation', testIsolation],
   ];
 
-  let allPassed = true;
   try {
-    console.log('🔍 Testing checkpoints...');
     for (const [name, run] of tests) {
       console.log(`\n📌 ${name}\n${'-'.repeat(50)}`);
       const passed = await run(ctx);
